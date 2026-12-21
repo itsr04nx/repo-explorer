@@ -10,7 +10,7 @@ from typing import Any, Dict, List
 from .config import LANG_COLORS, REPOS_REGISTRY
 from .git_ops import format_size, get_repo_summary, git, parse_iso_rel, rel_time
 from .render import highlight_lines, icon_dir_svg, icon_file_svg, page_shell, render_markdown
-from .services import gh_api_cached, probe_service_health, render_avatar
+from .services import gh_api_cached, probe_service_health, render_avatar, resolve_repo_endpoints
 
 def render_services_matrix(user: Dict[str, str]) -> bytes:
     health = probe_service_health(force=True)
@@ -19,10 +19,16 @@ def render_services_matrix(user: Dict[str, str]) -> bytes:
     for s in summaries:
         h = health.get(s["id"], {})
         is_up = bool(h.get("ok"))
+        src = h.get("source", "")
+        kid = h.get("kuma_id") or s.get("kuma_monitor_id")
+        tip = f"Inherited from Uptime Kuma #{kid} ({h.get('kuma_name', '')}): {h.get('health_url', s.get('health_url', ''))}"
+        if h.get("checked_at"):
+            tip += f" · checked {h['checked_at']} UTC"
+        kuma_tag = f'<div style="font-size:11px;color:var(--gh-fg-muted);margin-top:2px;">Uptime Kuma #{kid}</div>' if (src == "uptime-kuma" and kid) else ""
         rows.append(f"""
         <tr>
           <td><div style="display:flex;align-items:center;gap:10px;"><img src="/icons/{html.escape(s['icon'])}" style="width:28px;height:28px;object-fit:contain;border-radius:6px;"><div><a href="/repo/{html.escape(s['id'])}" style="font-weight:600;">{html.escape(s['name'])}</a><div style="font-size:12px;color:var(--gh-fg-muted);">{html.escape(s['category'])}</div></div></div></td>
-          <td><span class="gh-badge {'gh-badge-green' if is_up else 'gh-badge-red'}"><span class="{'live-dot' if is_up else 'live-dot down'}"></span> {h.get('code', 0)} · {h.get('ms', 0)}ms</span></td>
+          <td><span class="gh-badge {'gh-badge-green' if is_up else 'gh-badge-red'}" title="{html.escape(tip)}"><span class="{'live-dot' if is_up else 'live-dot down'}"></span> {h.get('code', 0)} · {h.get('ms', 0)}ms</span>{kuma_tag}</td>
           <td class="mono" style="font-size:12px;">{html.escape(s['version_str'])}</td>
           <td style="font-size:12px;">{html.escape(s['runtime'])}</td>
           <td>{html.escape(s['last_author'])} · {rel_time(s['last_ts'])}</td>
@@ -31,7 +37,7 @@ def render_services_matrix(user: Dict[str, str]) -> bytes:
     body = f"""
     <main class="gh-container">
       <div class="gh-box">
-        <div class="gh-box-header"><strong>Live Production Webapps, Dynamic Pages &amp; Services</strong><span class="gh-badge">{len(summaries)} services mapped to source repos</span></div>
+        <div class="gh-box-header"><strong>Live Production Webapps, Dynamic Pages &amp; Services</strong><span class="gh-badge">{len(summaries)} services · URLs &amp; status inherited from Uptime Kuma</span></div>
         <table class="gh-table">
           <thead><tr><th>Service &amp; Source Repo</th><th>Health</th><th>Version</th><th>Runtime</th><th>Last Modified</th><th>Live App</th></tr></thead>
           <tbody>{''.join(rows)}</tbody>
@@ -58,8 +64,9 @@ def render_uplink_list(user: Dict[str, str]) -> bytes:
         local = linked_map.get(full)
         lang = repo.get("language") or "Other"
         color = LANG_COLORS.get(lang, "#8b949e")
+        local_ep = resolve_repo_endpoints(local) if local else None
         local_btn = f'<a class="gh-badge gh-badge-green" href="/repo/{html.escape(local["id"])}">Linked Local: {html.escape(local["id"])}</a>' if local else ""
-        live_btn = f'<a class="gh-btn gh-btn-sm gh-btn-live" href="{html.escape(local["live_url"])}" target="_blank" rel="noopener">Live ↗</a>' if local else ""
+        live_btn = f'<a class="gh-btn gh-btn-sm gh-btn-live" href="{html.escape(local_ep["live_url"])}" target="_blank" rel="noopener">Live ↗</a>' if (local_ep and local_ep.get("live_url")) else ""
         cards.append(f"""
         <div class="repo-card" data-repo-card data-category="all" data-search="{html.escape(full + ' ' + (repo.get('description') or '') + ' ' + lang)}">
           <div class="repo-card-top">
@@ -105,6 +112,7 @@ def render_uplink_repo(owner: str, name: str, rel_path: str, blob_mode: bool, us
     branch = meta.get("default_branch", "main")
     commits = gh_api_cached(f"repos/{slug}/commits?per_page=12", ttl=180) or []
     linked = next((r for r in REPOS_REGISTRY if r.get("github_uplink") == slug), None)
+    linked_ep = resolve_repo_endpoints(linked) if linked else None
 
     header = f"""
     <div class="repo-hero">
@@ -117,7 +125,7 @@ def render_uplink_repo(owner: str, name: str, rel_path: str, blob_mode: bool, us
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             {f'<a class="gh-btn gh-btn-sm" href="/repo/{html.escape(linked["id"])}">Local Clone ({html.escape(linked["id"])})</a>' if linked else ''}
-            {f'<a class="gh-btn gh-btn-sm gh-btn-live" href="{html.escape(linked["live_url"])}" target="_blank" rel="noopener">Open Live ↗</a>' if linked else ''}
+            {f'<a class="gh-btn gh-btn-sm gh-btn-live" href="{html.escape(linked_ep["live_url"])}" target="_blank" rel="noopener">Open Live ↗</a>' if (linked_ep and linked_ep.get("live_url")) else ''}
             <a class="gh-btn gh-btn-sm" href="{html.escape(meta.get('html_url', '#'))}" target="_blank" rel="noopener">Open on GitHub ↗</a>
           </div>
         </div>

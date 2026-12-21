@@ -81,10 +81,14 @@ def get_repo_summary(repo_cfg: Dict[str, Any], force: bool = False) -> Dict[str,
 
 
 def _build_repo_summary(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    from .services import resolve_repo_endpoints
+
+    ep = resolve_repo_endpoints(repo_cfg)
     path = repo_cfg["path"]
     exists = os.path.isdir(os.path.join(path, ".git"))
     info: Dict[str, Any] = {
         **repo_cfg,
+        **ep,
         "exists": exists,
         "branch": "main",
         "head_sha": "",

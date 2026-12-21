@@ -36,8 +36,8 @@ def render_home(user: Dict[str, str]) -> bytes:
     summaries = [get_repo_summary(r) for r in REPOS_REGISTRY]
     total_commits = sum(s["commit_count"] for s in summaries)
     total_files = sum(s["file_count"] for s in summaries)
-    online_urls = {r["live_url"] for r in REPOS_REGISTRY if health.get(r["id"], {}).get("ok")}
-    all_urls = {r["live_url"] for r in REPOS_REGISTRY}
+    online_urls = {s["live_url"] for s in summaries if s.get("live_url") and health.get(s["id"], {}).get("ok")}
+    all_urls = {s["live_url"] for s in summaries if s.get("live_url")}
     gh_its = gh_api_cached("users/itsr04nx/repos?per_page=100", ttl=600) or []
     gh_rohan = gh_api_cached("users/r04nx/repos?per_page=100", ttl=600) or []
     gh_total = (len(gh_its) if isinstance(gh_its, list) else 0) + (len(gh_rohan) if isinstance(gh_rohan, list) else 0)
@@ -749,11 +749,12 @@ def render_repo_live(repo_cfg: Dict[str, Any], user: Dict[str, str]) -> bytes:
         <table class="gh-table">
           <tbody>
             <tr><th>Live URL</th><td><a href="{html.escape(s['live_url'])}" target="_blank" rel="noopener">{html.escape(s['live_url'])} ↗</a></td></tr>
-            <tr><th>Probe Status</th><td><span class="gh-badge {'gh-badge-green' if is_up else 'gh-badge-red'}"><span class="{'live-dot' if is_up else 'live-dot down'}"></span> HTTP {h.get('code', 0)} · {h.get('ms', 0)}ms</span></td></tr>
+            <tr><th>Probe Status</th><td><span class="gh-badge {'gh-badge-green' if is_up else 'gh-badge-red'}"><span class="{'live-dot' if is_up else 'live-dot down'}"></span> HTTP {h.get('code', 0)} · {h.get('ms', 0)}ms</span> <span style="font-size:12px;color:var(--gh-fg-muted);margin-left:6px;">({html.escape(h.get('source', 'unknown'))}{(' · ' + html.escape(h.get('checked_at', '')) + ' UTC') if h.get('checked_at') else ''})</span></td></tr>
+            <tr><th>Uptime Kuma Monitor</th><td>{f'#{s.get("kuma_monitor_id")} · {html.escape(s.get("kuma_monitor_name", ""))}' if s.get("kuma_monitor_id") else '—'}</td></tr>
             <tr><th>Deployed Version</th><td class="mono">{html.escape(s['version_str'])}</td></tr>
             <tr><th>Runtime Stack</th><td>{html.escape(s['runtime'])}</td></tr>
             <tr><th>Local Path / Node</th><td class="mono">{html.escape(s['node'])} : {html.escape(s['path'])}</td></tr>
-            <tr><th>Health Probe Endpoint</th><td class="mono">{html.escape(s.get('health_url', '—'))}</td></tr>
+            <tr><th>Health Probe Endpoint</th><td class="mono">{html.escape(h.get('health_url') or s.get('health_url', '—'))} <span style="font-size:11.5px;color:var(--gh-fg-muted);">(inherited from Uptime Kuma)</span></td></tr>
           </tbody>
         </table>
       </div>
