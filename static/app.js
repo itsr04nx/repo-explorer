@@ -1,15 +1,17 @@
 (function () {
-  const THEME_KEY = "homelab_repo_theme";
+  const THEME_KEY = "rui-theme";
+  function readCookie() { const m = document.cookie.match(/(?:^|;\s*)rui_theme=(dark|light)(?:;|$)/); return m ? m[1] : null; }
+  function writeCookie(t) { const h = location.hostname || ""; const d = (h.endsWith(".rohan.run.place") || h === "rohan.run.place") ? "; Domain=.rohan.run.place" : ""; const sec = location.protocol === "https:" ? "; Secure" : ""; document.cookie = `rui_theme=${t}; Path=/; Max-Age=31536000; SameSite=Lax${d}${sec}`; }
 
   function preferredTheme() {
-    const saved = localStorage.getItem(THEME_KEY);
+    const saved = readCookie() || localStorage.getItem(THEME_KEY) || localStorage.getItem("homelab_repo_theme");
     if (saved === "light" || saved === "dark") return saved;
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
 
   function applyTheme(t) {
     document.documentElement.setAttribute("data-theme", t);
-    localStorage.setItem(THEME_KEY, t);
+    localStorage.setItem(THEME_KEY, t); writeCookie(t);
     const lbl = document.getElementById("theme-label");
     if (lbl) lbl.textContent = t === "dark" ? "Dark" : "Light";
     const sun = document.getElementById("icon-sun");

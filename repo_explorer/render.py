@@ -156,6 +156,8 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{html.escape(title)} — rohan-homelab</title>
   <link rel="icon" href="/icons/repo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui.css?v=20261221_global">
+  <script>(function(){{try{{var c=document.cookie,s=c.indexOf("rui_theme=dark")!==-1?"dark":c.indexOf("rui_theme=light")!==-1?"light":localStorage.getItem("rui-theme"),t=(s==="dark"||s==="light")?s:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);}}catch(e){{}}}})();</script>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/pygments.css">
   <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui-loader.css?v=20261219">
