@@ -7,6 +7,7 @@ Runs on a1 at 0.0.0.0:17178 behind Authelia SSO (repo.rohan.run.place).
 from __future__ import annotations
 
 import base64
+import copy
 import datetime
 import functools
 import html
@@ -273,6 +274,8 @@ REPO_MAP = {r["id"]: r for r in REPOS_REGISTRY}
 _HEALTH_CACHE: Dict[str, Any] = {"ts": 0.0, "data": {}}
 _GH_CACHE: Dict[str, Any] = {}
 _TREE_CACHE: Dict[str, Any] = {}
+_SUMMARY_CACHE: Dict[str, Any] = {}
+_SUMMARY_TTL = float(os.environ.get("REPO_EXPLORER_SUMMARY_TTL", "20"))
 _USER_CACHE: Dict[str, Any] = {"ts": 0.0, "by_key": {}}
 _CACHE_LOCK = threading.Lock()
 
@@ -434,7 +437,26 @@ def gh_api_cached(endpoint: str, ttl: int = 300, force: bool = False) -> Any:
     return data
 
 
-def get_repo_summary(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
+def get_repo_summary(repo_cfg: Dict[str, Any], force: bool = False) -> Dict[str, Any]:
+    """Cached repo summary.
+
+    A summary runs 5-8 git subprocesses. The home page builds one per repo,
+    so a short TTL cache removes most of the first-load cost.
+    """
+    key = f"{repo_cfg.get('id')}:{repo_cfg.get('path')}"
+    now = time.time()
+    if not force:
+        with _CACHE_LOCK:
+            entry = _SUMMARY_CACHE.get(key)
+        if entry and now - entry["ts"] < _SUMMARY_TTL:
+            return copy.deepcopy(entry["data"])
+    data = _build_repo_summary(repo_cfg)
+    with _CACHE_LOCK:
+        _SUMMARY_CACHE[key] = {"ts": now, "data": copy.deepcopy(data)}
+    return data
+
+
+def _build_repo_summary(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
     path = repo_cfg["path"]
     exists = os.path.isdir(os.path.join(path, ".git"))
     info: Dict[str, Any] = {
@@ -778,6 +800,8 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="icon" href="/icons/repo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/pygments.css">
+  <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui-loader.css?v=20261219">
+  <script src="https://ui.rohan.run.place/run-ui-loader.js?v=20261219" defer></script>
   <script src="/static/app.js"></script>
 </head>
 <body>
@@ -838,6 +862,13 @@ def render_home(user: Dict[str, str]) -> bytes:
     gh_total = (len(gh_its) if isinstance(gh_its, list) else 0) + (len(gh_rohan) if isinstance(gh_rohan, list) else 0)
 
     categories = ["Core Webapps", "Dynamic Pages & UI", "AI & Agents", "Infra & Automation", "Docs & Memory"]
+    kind_by_category = {
+        "Core Webapps": "Custom web app",
+        "Dynamic Pages & UI": "Custom UI",
+        "AI & Agents": "AI agent tool",
+        "Infra & Automation": "Internal automation",
+        "Docs & Memory": "Docs repo",
+    }
 
     cards_html = []
     for s in summaries:
@@ -857,6 +888,8 @@ def render_home(user: Dict[str, str]) -> bytes:
             ab_txt = f" ({ab[0]}↑ {ab[1]}↓)" if ab else ""
             uplink_badge = f'<a class="gh-badge gh-badge-blue" href="/uplink/{html.escape(s["github_uplink"])}" title="Browse GitHub uplink source of truth">GitHub: {html.escape(s["github_uplink"])}{ab_txt}</a>'
 
+        kind = s.get("kind") or kind_by_category.get(s["category"], "Private repo")
+        kind_badge = f'<span class="gh-badge gh-badge-blue" title="App class and code source">{html.escape(kind)} · private repo</span>'
         dirty_badge = f'<span class="gh-badge gh-badge-warn">{s["dirty_count"]} uncommitted</span>' if s["dirty_count"] else ""
         extra_links = "".join(
             f'<a class="gh-badge" href="{html.escape(u)}" target="_blank" rel="noopener">{html.escape(lbl)} ↗</a> '
@@ -873,6 +906,7 @@ def render_home(user: Dict[str, str]) -> bytes:
               <div class="repo-card-title-row">
                 <a class="repo-card-name" href="/repo/{html.escape(s['id'])}">{html.escape(s['name'])}</a>
                 <span class="gh-badge">{html.escape(s['node'])}</span>
+                {kind_badge}
                 {dirty_badge}
               </div>
               <div class="repo-card-desc" style="margin-top:4px;">{html.escape(s['description'])}</div>
@@ -1067,7 +1101,7 @@ def render_repo_tree(repo_cfg: Dict[str, Any], ref: str, rel_path: str, user: Di
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <select class="gh-btn gh-btn-sm" onchange="location.href='/repo/{rid}/tree/' + encodeURIComponent(this.value) + '/{urllib.parse.quote(rel_path.strip('/'))}'">{ref_options}</select>
-              <div style="font-size:14px;">{' / '.join(crumbs)}</div>
+              <div style="font-size:13px;font-family:var(--gh-mono);">{' / '.join(crumbs)}</div>
               {working_banner}
             </div>
             <input id="file-filter-input" class="gh-search-input" style="max-width:220px;padding:4px 10px;" type="search" placeholder="Go to file...">
@@ -1215,7 +1249,7 @@ def render_repo_blob(repo_cfg: Dict[str, Any], ref: str, rel_path: str, mode: st
     {render_repo_hero(s, 'code', health)}
     <main class="gh-container">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-        <div style="font-size:14px;">{' / '.join(crumbs)} <span class="gh-badge">{html.escape(ref)}</span></div>
+        <div style="font-size:13px;font-family:var(--gh-mono);">{' / '.join(crumbs)} <span class="gh-badge">{html.escape(ref)}</span></div>
         <a class="gh-btn gh-btn-sm" href="/repo/{rid}/commits/{ref_q}?path={path_q}">File History</a>
       </div>
 
@@ -1792,6 +1826,7 @@ class RepoHandler(BaseHTTPRequestHandler):
                 _GH_CACHE.clear()
                 _HEALTH_CACHE["ts"] = 0.0
                 _TREE_CACHE.clear()
+                _SUMMARY_CACHE.clear()
             self.send_response(302)
             self.send_header("Location", "/")
             self.send_header("Content-Length", "0")
