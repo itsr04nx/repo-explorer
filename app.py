@@ -1370,10 +1370,10 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
         files_diff.append(cur_file)
 
     status_meta = {
-        "A": ("Added", "#16a34a", "#dcfce7"),
-        "M": ("Modified", "#b45309", "#fef3c7"),
-        "D": ("Deleted", "#dc2626", "#fee2e2"),
-        "R": ("Renamed", "#1d4ed8", "#dbeafe"),
+        "A": ("Added", "var(--gh-success)", "var(--gh-success-bg)"),
+        "M": ("Modified", "var(--gh-warn)", "var(--gh-warn-bg)"),
+        "D": ("Deleted", "var(--gh-danger)", "var(--gh-danger-bg)"),
+        "R": ("Renamed", "var(--gh-accent)", "var(--gh-accent-subtle)"),
     }
 
     diff_boxes = []
@@ -1387,26 +1387,26 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
         red_n = min(5 - green_n, round((fd["dels"] / tot_chg) * 5)) if fd["dels"] else 0
         grey_n = max(0, 5 - green_n - red_n)
         stat_blocks = (
-            '<span style="display:inline-flex;gap:1px;vertical-align:middle;">'
-            + '<i style="width:7px;height:7px;border-radius:1px;background:#16a34a;display:inline-block;"></i>' * green_n
-            + '<i style="width:7px;height:7px;border-radius:1px;background:#dc2626;display:inline-block;"></i>' * red_n
-            + '<i style="width:7px;height:7px;border-radius:1px;background:#e2e8f0;display:inline-block;"></i>' * grey_n
+            '<span class="cf-stat-blocks" title="' + f'+{fd["adds"]} -{fd["dels"]}' + '">'
+            + '<i class="cf-blk add"></i>' * green_n
+            + '<i class="cf-blk del"></i>' * red_n
+            + '<i class="cf-blk"></i>' * grey_n
             + '</span>'
         )
         file_list_items.append(f"""
           <a class="cf-item" data-fname="{html.escape(fd['name'].lower())}" href="#{anchor}" onclick="return cfJumpTo('{anchor}')">
-            <span class="cf-st" style="color:{st_fg};background:{st_bg};" title="{st_lbl}">{fd['status']}</span>
+            <span class="cf-st" style="color:{st_fg};background:{st_bg};border-color:{st_fg};" title="{st_lbl}">{fd['status']}</span>
             <span class="cf-name mono" title="{html.escape(fd['name'])}">{html.escape(fd['name'])}</span>
-            <span class="cf-delta mono">{f'<span style="color:#16a34a;">+{fd["adds"]}</span>' if fd['adds'] else ''}{f' <span style="color:#dc2626;">-{fd["dels"]}</span>' if fd['dels'] else ''}</span>
+            <span class="cf-delta mono">{f'<span class="cf-add">+{fd["adds"]}</span>' if fd['adds'] else ''}{f' <span class="cf-del">-{fd["dels"]}</span>' if fd['dels'] else ''}</span>
           </a>""")
 
         summary_rows.append(f"""
           <tr data-fname="{html.escape(fd['name'].lower())}">
-            <td style="width:92px;"><span class="cf-pill" style="color:{st_fg};background:{st_bg};">{st_lbl}</span></td>
-            <td><a class="mono" href="#{anchor}" onclick="return cfJumpTo('{anchor}')" style="color:var(--gh-fg);font-weight:500;word-break:break-all;">{html.escape(fd['name'])}</a></td>
-            <td class="mono" style="white-space:nowrap;text-align:right;width:130px;">
-              {'<span style="color:#16a34a;font-weight:600;">+' + str(fd['adds']) + '</span> ' if fd['adds'] else ''}
-              {'<span style="color:#dc2626;font-weight:600;">-' + str(fd['dels']) + '</span> ' if fd['dels'] else ''}
+            <td style="width:96px;"><span class="cf-pill" style="color:{st_fg};background:{st_bg};">{st_lbl}</span></td>
+            <td><a class="mono cf-row-link" href="#{anchor}" onclick="return cfJumpTo('{anchor}')">{html.escape(fd['name'])}</a></td>
+            <td class="mono" style="white-space:nowrap;text-align:right;width:155px;">
+              {'<span class="cf-add">+' + str(fd['adds']) + '</span> ' if fd['adds'] else ''}
+              {'<span class="cf-del">-' + str(fd['dels']) + '</span> ' if fd['dels'] else ''}
               {stat_blocks}
             </td>
             <td style="white-space:nowrap;text-align:right;width:150px;">
@@ -1442,13 +1442,16 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
         )
         diff_boxes.append(f"""
         <div class="gh-box cf-diff-box" id="{anchor}" data-fname="{html.escape(fd['name'].lower())}">
-          <div class="gh-box-header" style="cursor:pointer;" onclick="cfToggleBox(this)">
+          <div class="gh-box-header cf-diff-hdr" onclick="cfToggleBox(this)">
             <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
-              <span class="cf-chev mono" style="font-size:11px;color:var(--gh-fg-muted);width:12px;">▾</span>
-              <span class="cf-st" style="color:{st_fg};background:{st_bg};" title="{st_lbl}">{fd['status']}</span>
-              <a class="mono" onclick="event.stopPropagation()" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd['name'])}" style="word-break:break-all;">{html.escape(fd['name'])}</a>
-              <span class="gh-badge gh-badge-green">+{fd['adds']}</span>
-              <span class="gh-badge gh-badge-red">-{fd['dels']}</span>
+              <span class="cf-chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg></span>
+              <span class="cf-st" style="color:{st_fg};background:{st_bg};border-color:{st_fg};" title="{st_lbl}">{fd['status']}</span>
+              <a class="mono cf-hdr-path" onclick="event.stopPropagation()" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd['name'])}">{html.escape(fd['name'])}</a>
+              <span class="cf-hdr-stat mono">
+                {'<span class="cf-add">+' + str(fd['adds']) + '</span>' if fd['adds'] else ''}
+                {'<span class="cf-del">-' + str(fd['dels']) + '</span>' if fd['dels'] else ''}
+                {stat_blocks}
+              </span>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;" onclick="event.stopPropagation()">
               {'' if fd['status'] == 'D' else f'<a class="gh-btn gh-btn-sm" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd["name"])}">View file</a>'}
@@ -1462,30 +1465,91 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
     body = f"""
     {render_repo_hero(s, 'commits', health)}
     <style>
-      .cf-tabs {{ display:flex; align-items:center; gap:6px; border-bottom:1px solid var(--gh-border); margin:12px 0 14px; flex-wrap:wrap; }}
-      .cf-tab {{ border:0; background:transparent; padding:8px 12px; font:inherit; font-size:13px; font-weight:600; color:var(--gh-fg-muted); cursor:pointer; border-bottom:2px solid transparent; display:inline-flex; align-items:center; gap:6px; margin-bottom:-1px; }}
-      .cf-tab:hover {{ color:var(--gh-fg); }}
-      .cf-tab.active {{ color:var(--gh-fg); border-bottom-color:#2563eb; }}
-      .cf-count {{ font-size:11px; padding:1px 6px; border-radius:999px; background:#e2e8f0; color:#334155; font-weight:600; }}
-      .cf-layout {{ display:grid; grid-template-columns:260px minmax(0,1fr); gap:14px; align-items:start; }}
-      @media (max-width: 900px) {{ .cf-layout {{ grid-template-columns:1fr; }} .cf-sidebar {{ position:static !important; max-height:240px !important; }} }}
-      .cf-sidebar {{ position:sticky; top:14px; max-height:calc(100vh - 40px); overflow-y:auto; background:var(--gh-bg-canvas,#fff); border:1px solid var(--gh-border); border-radius:8px; }}
-      .cf-side-hdr {{ padding:8px 10px; border-bottom:1px solid var(--gh-border-muted); display:flex; flex-direction:column; gap:6px; position:sticky; top:0; background:var(--gh-bg-subtle,#f6f8fa); z-index:2; }}
-      .cf-filter {{ width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid var(--gh-border); border-radius:6px; font-size:12px; background:#fff; outline:none; }}
-      .cf-filter:focus {{ border-color:#2563eb; }}
-      .cf-item {{ display:flex; align-items:center; gap:6px; padding:6px 10px; text-decoration:none; color:var(--gh-fg); font-size:11.5px; border-bottom:1px solid var(--gh-border-muted); }}
+      .cf-tabs {{
+        display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--gh-border);
+        margin:14px 0 16px; flex-wrap:wrap;
+      }}
+      .cf-tab {{
+        border:0; background:transparent; padding:8px 12px; font:inherit; font-size:14px; font-weight:400;
+        color:var(--gh-fg-muted); cursor:pointer; border-bottom:2px solid transparent;
+        display:inline-flex; align-items:center; gap:6px; margin-bottom:-1px; line-height:20px;
+        transition:color 120ms ease, border-color 120ms ease;
+      }}
+      .cf-tab:hover {{ color:var(--gh-fg); border-bottom-color:var(--gh-border-muted); }}
+      .cf-tab.active {{ color:var(--gh-fg); font-weight:600; border-bottom-color:#fd8c73; }}
+      .cf-count {{
+        display:inline-block; min-width:20px; padding:0 6px; font-size:12px; font-weight:500;
+        line-height:18px; text-align:center; border-radius:999px;
+        background:var(--gh-bg-hover); color:var(--gh-fg); border:1px solid transparent;
+      }}
+      .cf-meta-bar {{
+        margin-left:auto; display:flex; align-items:center; gap:8px; font-size:12.5px;
+        color:var(--gh-fg-muted); padding-bottom:6px; flex-wrap:wrap;
+      }}
+      .cf-add {{ color:var(--gh-success); font-weight:600; }}
+      .cf-del {{ color:var(--gh-danger); font-weight:600; }}
+      .cf-stat-blocks {{ display:inline-flex; gap:1px; vertical-align:middle; margin-left:4px; }}
+      .cf-blk {{ width:8px; height:8px; border-radius:1px; background:var(--gh-bg-hover); border:1px solid var(--gh-border-muted); display:inline-block; }}
+      .cf-blk.add {{ background:var(--gh-success); border-color:var(--gh-success); }}
+      .cf-blk.del {{ background:var(--gh-danger); border-color:var(--gh-danger); }}
+
+      .cf-layout {{ display:grid; grid-template-columns:280px minmax(0,1fr); gap:16px; align-items:start; }}
+      @media (max-width: 960px) {{
+        .cf-layout {{ grid-template-columns:1fr; }}
+        .cf-sidebar {{ position:static !important; max-height:260px !important; }}
+      }}
+      .cf-sidebar {{
+        position:sticky; top:68px; max-height:calc(100vh - 90px); overflow-y:auto;
+        background:var(--gh-bg); border:1px solid var(--gh-border); border-radius:6px;
+      }}
+      .cf-side-hdr {{
+        padding:8px; border-bottom:1px solid var(--gh-border-muted);
+        position:sticky; top:0; background:var(--gh-bg-subtle); z-index:2;
+      }}
+      .cf-filter {{
+        width:100%; box-sizing:border-box; padding:5px 10px; border:1px solid var(--gh-border);
+        border-radius:6px; font-size:12px; color:var(--gh-fg); background:var(--gh-bg); outline:none;
+        box-shadow:inset 0 1px 0 rgba(0,0,0,0.03);
+      }}
+      .cf-filter::placeholder {{ color:var(--gh-fg-subtle); }}
+      .cf-filter:focus {{ border-color:var(--gh-accent); box-shadow:0 0 0 3px var(--gh-accent-subtle); }}
+      .cf-item {{
+        display:flex; align-items:center; gap:7px; padding:6px 10px; text-decoration:none !important;
+        color:var(--gh-fg); font-size:12px; border-bottom:1px solid var(--gh-border-muted);
+        border-left:2px solid transparent; transition:background 100ms ease;
+      }}
       .cf-item:last-child {{ border-bottom:0; }}
-      .cf-item:hover, .cf-item.active {{ background:#eff6ff; }}
+      .cf-item:hover {{ background:var(--gh-bg-hover); }}
+      .cf-item.active {{ background:var(--gh-accent-subtle); border-left-color:var(--gh-accent); }}
       .cf-name {{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
-      .cf-st {{ width:16px; height:16px; border-radius:4px; font-size:10px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }}
-      .cf-pill {{ font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; display:inline-block; }}
-      .cf-delta {{ font-size:10.5px; white-space:nowrap; flex-shrink:0; }}
+      .cf-st {{
+        width:16px; height:16px; border-radius:3px; font-size:10px; font-weight:700;
+        border:1px solid transparent; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;
+      }}
+      .cf-pill {{
+        font-size:11.5px; font-weight:600; padding:1px 8px; border-radius:999px; display:inline-block;
+      }}
+      .cf-delta {{ font-size:11px; white-space:nowrap; flex-shrink:0; }}
+
+      .cf-diff-hdr {{ cursor:pointer; user-select:none; background:var(--gh-bg-subtle); }}
+      .cf-diff-hdr:hover {{ background:var(--gh-bg-hover); }}
+      .cf-hdr-path {{ color:var(--gh-fg); font-weight:600; font-size:12.5px; word-break:break-all; }}
+      .cf-hdr-path:hover {{ color:var(--gh-accent); }}
+      .cf-hdr-stat {{ display:inline-flex; align-items:center; gap:5px; font-size:12px; }}
+      .cf-chev {{ display:inline-flex; align-items:center; color:var(--gh-fg-muted); transition:transform 120ms ease; }}
       .cf-diff-box.collapsed .cf-diff-body {{ display:none; }}
-      .cf-diff-box.collapsed .cf-chev {{ transform:rotate(-90deg); display:inline-block; }}
-      .cf-summary-tbl {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
-      .cf-summary-tbl th, .cf-summary-tbl td {{ padding:8px 12px; border-bottom:1px solid var(--gh-border-muted); text-align:left; }}
-      .cf-summary-tbl tr:last-child td {{ border-bottom:0; }}
-      .cf-summary-tbl tr:hover td {{ background:#f8fafc; }}
+      .cf-diff-box.collapsed .cf-chev {{ transform:rotate(-90deg); }}
+      .cf-row-link {{ color:var(--gh-fg); font-weight:500; word-break:break-all; }}
+      .cf-row-link:hover {{ color:var(--gh-accent); }}
+
+      .cf-summary-tbl {{ width:100%; border-collapse:collapse; font-size:12.5px; color:var(--gh-fg); }}
+      .cf-summary-tbl thead th {{
+        padding:8px 12px; background:var(--gh-bg-subtle); color:var(--gh-fg-muted); font-weight:600;
+        font-size:12px; border-bottom:1px solid var(--gh-border); text-align:left;
+      }}
+      .cf-summary-tbl tbody td {{ padding:8px 12px; border-bottom:1px solid var(--gh-border-muted); text-align:left; }}
+      .cf-summary-tbl tbody tr:last-child td {{ border-bottom:0; }}
+      .cf-summary-tbl tbody tr:hover td {{ background:var(--gh-bg-hover); }}
     </style>
     <main class="gh-container">
       <div class="gh-box">
@@ -1509,8 +1573,8 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
         <button type="button" class="cf-tab" id="cfTab-files" onclick="cfSwitchTab('files')">
           <span>Files changed</span><span class="cf-count">{len(files_diff)}</span>
         </button>
-        <div style="margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--gh-fg-muted);padding-bottom:6px;flex-wrap:wrap;">
-          <span><strong style="color:var(--gh-success);">+{total_adds}</strong> additions · <strong style="color:var(--gh-danger);">-{total_dels}</strong> deletions</span>
+        <div class="cf-meta-bar">
+          <span><strong class="cf-add">+{total_adds}</strong> additions · <strong class="cf-del">-{total_dels}</strong> deletions</span>
           <button type="button" class="gh-btn gh-btn-sm" onclick="cfToggleAll(true)">Collapse all</button>
           <button type="button" class="gh-btn gh-btn-sm" onclick="cfToggleAll(false)">Expand all</button>
         </div>
