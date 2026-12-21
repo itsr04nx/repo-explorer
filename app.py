@@ -1345,9 +1345,21 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
                 files_diff.append(cur_file)
             m = re.match(r"^diff --git a/(.*) b/(.*)$", ln)
             fname = m.group(2) if m else ln
-            cur_file = {"name": fname, "lines": [], "adds": 0, "dels": 0}
+            cur_file = {"name": fname, "lines": [], "adds": 0, "dels": 0, "status": "M", "binary": False}
         elif cur_file is not None:
-            if ln.startswith(("index ", "--- ", "+++ ", "new file ", "deleted file ")):
+            if ln.startswith("new file mode"):
+                cur_file["status"] = "A"
+                continue
+            if ln.startswith("deleted file mode"):
+                cur_file["status"] = "D"
+                continue
+            if ln.startswith("rename from") or ln.startswith("rename to"):
+                cur_file["status"] = "R"
+                continue
+            if ln.startswith("Binary files "):
+                cur_file["binary"] = True
+                continue
+            if ln.startswith(("index ", "--- ", "+++ ", "similarity index ")):
                 continue
             if ln.startswith("+"):
                 cur_file["adds"] += 1
@@ -1357,8 +1369,52 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
     if cur_file:
         files_diff.append(cur_file)
 
+    status_meta = {
+        "A": ("Added", "#16a34a", "#dcfce7"),
+        "M": ("Modified", "#b45309", "#fef3c7"),
+        "D": ("Deleted", "#dc2626", "#fee2e2"),
+        "R": ("Renamed", "#1d4ed8", "#dbeafe"),
+    }
+
     diff_boxes = []
-    for fd in files_diff:
+    file_list_items = []
+    summary_rows = []
+    for idx, fd in enumerate(files_diff):
+        anchor = f"diff-file-{idx}"
+        st_lbl, st_fg, st_bg = status_meta.get(fd["status"], status_meta["M"])
+        tot_chg = max(1, fd["adds"] + fd["dels"])
+        green_n = min(5, round((fd["adds"] / tot_chg) * 5)) if fd["adds"] else 0
+        red_n = min(5 - green_n, round((fd["dels"] / tot_chg) * 5)) if fd["dels"] else 0
+        grey_n = max(0, 5 - green_n - red_n)
+        stat_blocks = (
+            '<span style="display:inline-flex;gap:1px;vertical-align:middle;">'
+            + '<i style="width:7px;height:7px;border-radius:1px;background:#16a34a;display:inline-block;"></i>' * green_n
+            + '<i style="width:7px;height:7px;border-radius:1px;background:#dc2626;display:inline-block;"></i>' * red_n
+            + '<i style="width:7px;height:7px;border-radius:1px;background:#e2e8f0;display:inline-block;"></i>' * grey_n
+            + '</span>'
+        )
+        file_list_items.append(f"""
+          <a class="cf-item" data-fname="{html.escape(fd['name'].lower())}" href="#{anchor}" onclick="return cfJumpTo('{anchor}')">
+            <span class="cf-st" style="color:{st_fg};background:{st_bg};" title="{st_lbl}">{fd['status']}</span>
+            <span class="cf-name mono" title="{html.escape(fd['name'])}">{html.escape(fd['name'])}</span>
+            <span class="cf-delta mono">{f'<span style="color:#16a34a;">+{fd["adds"]}</span>' if fd['adds'] else ''}{f' <span style="color:#dc2626;">-{fd["dels"]}</span>' if fd['dels'] else ''}</span>
+          </a>""")
+
+        summary_rows.append(f"""
+          <tr data-fname="{html.escape(fd['name'].lower())}">
+            <td style="width:92px;"><span class="cf-pill" style="color:{st_fg};background:{st_bg};">{st_lbl}</span></td>
+            <td><a class="mono" href="#{anchor}" onclick="return cfJumpTo('{anchor}')" style="color:var(--gh-fg);font-weight:500;word-break:break-all;">{html.escape(fd['name'])}</a></td>
+            <td class="mono" style="white-space:nowrap;text-align:right;width:130px;">
+              {'<span style="color:#16a34a;font-weight:600;">+' + str(fd['adds']) + '</span> ' if fd['adds'] else ''}
+              {'<span style="color:#dc2626;font-weight:600;">-' + str(fd['dels']) + '</span> ' if fd['dels'] else ''}
+              {stat_blocks}
+            </td>
+            <td style="white-space:nowrap;text-align:right;width:150px;">
+              <button type="button" class="gh-btn gh-btn-sm" onclick="cfJumpTo('{anchor}')">Diff</button>
+              {'' if fd['status'] == 'D' else f'<a class="gh-btn gh-btn-sm" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd["name"])}">File</a>'}
+            </td>
+          </tr>""")
+
         trs = []
         old_n = 0
         new_n = 0
@@ -1379,23 +1435,58 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
                 trs.append(f'<tr><td class="diff-num mono">{old_n}</td><td class="diff-num mono">{new_n}</td><td class="diff-code mono">{html.escape(ln)}</td></tr>')
                 old_n += 1
                 new_n += 1
+        diff_inner = (
+            '<div style="padding:14px 16px;font-size:12.5px;color:var(--gh-fg-muted);">Binary file changed.</div>'
+            if fd["binary"] and not trs
+            else f'<div class="code-table-wrap"><table class="diff-table">{"".join(trs)}</table></div>'
+        )
         diff_boxes.append(f"""
-        <div class="gh-box">
-          <div class="gh-box-header">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <a class="mono" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd['name'])}">{html.escape(fd['name'])}</a>
+        <div class="gh-box cf-diff-box" id="{anchor}" data-fname="{html.escape(fd['name'].lower())}">
+          <div class="gh-box-header" style="cursor:pointer;" onclick="cfToggleBox(this)">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
+              <span class="cf-chev mono" style="font-size:11px;color:var(--gh-fg-muted);width:12px;">▾</span>
+              <span class="cf-st" style="color:{st_fg};background:{st_bg};" title="{st_lbl}">{fd['status']}</span>
+              <a class="mono" onclick="event.stopPropagation()" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd['name'])}" style="word-break:break-all;">{html.escape(fd['name'])}</a>
               <span class="gh-badge gh-badge-green">+{fd['adds']}</span>
               <span class="gh-badge gh-badge-red">-{fd['dels']}</span>
             </div>
-            <a class="gh-btn gh-btn-sm" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd['name'])}">View file</a>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;" onclick="event.stopPropagation()">
+              {'' if fd['status'] == 'D' else f'<a class="gh-btn gh-btn-sm" href="/repo/{rid}/blob/{full_sha}/{urllib.parse.quote(fd["name"])}">View file</a>'}
+            </div>
           </div>
-          <div class="code-table-wrap"><table class="diff-table">{''.join(trs)}</table></div>
+          <div class="cf-diff-body">{diff_inner}</div>
         </div>""")
 
     total_adds = sum(f["adds"] for f in files_diff)
     total_dels = sum(f["dels"] for f in files_diff)
     body = f"""
     {render_repo_hero(s, 'commits', health)}
+    <style>
+      .cf-tabs {{ display:flex; align-items:center; gap:6px; border-bottom:1px solid var(--gh-border); margin:12px 0 14px; flex-wrap:wrap; }}
+      .cf-tab {{ border:0; background:transparent; padding:8px 12px; font:inherit; font-size:13px; font-weight:600; color:var(--gh-fg-muted); cursor:pointer; border-bottom:2px solid transparent; display:inline-flex; align-items:center; gap:6px; margin-bottom:-1px; }}
+      .cf-tab:hover {{ color:var(--gh-fg); }}
+      .cf-tab.active {{ color:var(--gh-fg); border-bottom-color:#2563eb; }}
+      .cf-count {{ font-size:11px; padding:1px 6px; border-radius:999px; background:#e2e8f0; color:#334155; font-weight:600; }}
+      .cf-layout {{ display:grid; grid-template-columns:260px minmax(0,1fr); gap:14px; align-items:start; }}
+      @media (max-width: 900px) {{ .cf-layout {{ grid-template-columns:1fr; }} .cf-sidebar {{ position:static !important; max-height:240px !important; }} }}
+      .cf-sidebar {{ position:sticky; top:14px; max-height:calc(100vh - 40px); overflow-y:auto; background:var(--gh-bg-canvas,#fff); border:1px solid var(--gh-border); border-radius:8px; }}
+      .cf-side-hdr {{ padding:8px 10px; border-bottom:1px solid var(--gh-border-muted); display:flex; flex-direction:column; gap:6px; position:sticky; top:0; background:var(--gh-bg-subtle,#f6f8fa); z-index:2; }}
+      .cf-filter {{ width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid var(--gh-border); border-radius:6px; font-size:12px; background:#fff; outline:none; }}
+      .cf-filter:focus {{ border-color:#2563eb; }}
+      .cf-item {{ display:flex; align-items:center; gap:6px; padding:6px 10px; text-decoration:none; color:var(--gh-fg); font-size:11.5px; border-bottom:1px solid var(--gh-border-muted); }}
+      .cf-item:last-child {{ border-bottom:0; }}
+      .cf-item:hover, .cf-item.active {{ background:#eff6ff; }}
+      .cf-name {{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
+      .cf-st {{ width:16px; height:16px; border-radius:4px; font-size:10px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }}
+      .cf-pill {{ font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; display:inline-block; }}
+      .cf-delta {{ font-size:10.5px; white-space:nowrap; flex-shrink:0; }}
+      .cf-diff-box.collapsed .cf-diff-body {{ display:none; }}
+      .cf-diff-box.collapsed .cf-chev {{ transform:rotate(-90deg); display:inline-block; }}
+      .cf-summary-tbl {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
+      .cf-summary-tbl th, .cf-summary-tbl td {{ padding:8px 12px; border-bottom:1px solid var(--gh-border-muted); text-align:left; }}
+      .cf-summary-tbl tr:last-child td {{ border-bottom:0; }}
+      .cf-summary-tbl tr:hover td {{ background:#f8fafc; }}
+    </style>
     <main class="gh-container">
       <div class="gh-box">
         <div class="gh-box-header">
@@ -1410,11 +1501,77 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
           <div class="mono" style="color:var(--gh-fg-muted);">commit {full_sha}</div>
         </div>
       </div>
-      <div style="margin-bottom:12px;font-size:13px;color:var(--gh-fg-muted);">
-        Showing <strong>{len(files_diff)}</strong> changed files with <strong style="color:var(--gh-success);">+{total_adds}</strong> additions and <strong style="color:var(--gh-danger);">-{total_dels}</strong> deletions.
+
+      <div class="cf-tabs" role="tablist">
+        <button type="button" class="cf-tab active" id="cfTab-diff" onclick="cfSwitchTab('diff')">
+          <span>Diff</span><span class="cf-count">{len(files_diff)}</span>
+        </button>
+        <button type="button" class="cf-tab" id="cfTab-files" onclick="cfSwitchTab('files')">
+          <span>Files changed</span><span class="cf-count">{len(files_diff)}</span>
+        </button>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--gh-fg-muted);padding-bottom:6px;flex-wrap:wrap;">
+          <span><strong style="color:var(--gh-success);">+{total_adds}</strong> additions · <strong style="color:var(--gh-danger);">-{total_dels}</strong> deletions</span>
+          <button type="button" class="gh-btn gh-btn-sm" onclick="cfToggleAll(true)">Collapse all</button>
+          <button type="button" class="gh-btn gh-btn-sm" onclick="cfToggleAll(false)">Expand all</button>
+        </div>
       </div>
-      {''.join(diff_boxes)}
-    </main>"""
+
+      <section id="cfPane-diff" class="cf-layout">
+        <aside class="cf-sidebar">
+          <div class="cf-side-hdr">
+            <input type="search" class="cf-filter" id="cfFilterInput" placeholder="Filter changed files…" oninput="cfFilterFiles(this.value)" />
+          </div>
+          <div id="cfFileList">{''.join(file_list_items) or '<div style="padding:12px;font-size:12px;color:var(--gh-fg-muted);">No file changes.</div>'}</div>
+        </aside>
+        <div style="min-width:0;">{''.join(diff_boxes)}</div>
+      </section>
+
+      <section id="cfPane-files" style="display:none;">
+        <div class="gh-box">
+          <div class="gh-box-header">
+            <strong style="font-size:13px;">{len(files_diff)} file(s) changed in {short_sha}</strong>
+            <input type="search" class="cf-filter" style="max-width:240px;" placeholder="Filter files…" oninput="cfFilterFiles(this.value)" />
+          </div>
+          <div class="code-table-wrap">
+            <table class="cf-summary-tbl">
+              <thead><tr><th>Status</th><th>File path</th><th style="text-align:right;">Changes</th><th style="text-align:right;">Actions</th></tr></thead>
+              <tbody id="cfSummaryBody">{''.join(summary_rows)}</tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      function cfSwitchTab(t) {{
+        document.getElementById('cfTab-diff').classList.toggle('active', t === 'diff');
+        document.getElementById('cfTab-files').classList.toggle('active', t === 'files');
+        document.getElementById('cfPane-diff').style.display = t === 'diff' ? '' : 'none';
+        document.getElementById('cfPane-files').style.display = t === 'files' ? '' : 'none';
+      }}
+      function cfJumpTo(anchor) {{
+        cfSwitchTab('diff');
+        const box = document.getElementById(anchor);
+        if (!box) return false;
+        box.classList.remove('collapsed');
+        box.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+        document.querySelectorAll('.cf-item').forEach(el => el.classList.toggle('active', el.getAttribute('href') === '#' + anchor));
+        return false;
+      }}
+      function cfToggleBox(hdr) {{
+        const box = hdr.closest('.cf-diff-box');
+        if (box) box.classList.toggle('collapsed');
+      }}
+      function cfToggleAll(collapse) {{
+        document.querySelectorAll('.cf-diff-box').forEach(b => b.classList.toggle('collapsed', Boolean(collapse)));
+      }}
+      function cfFilterFiles(q) {{
+        const qq = String(q || '').trim().toLowerCase();
+        document.querySelectorAll('.cf-item, .cf-diff-box, #cfSummaryBody tr').forEach(el => {{
+          const fn = el.getAttribute('data-fname') || '';
+          el.style.display = (!qq || fn.includes(qq)) ? '' : 'none';
+        }});
+      }}
+    </script>"""
     return page_shell(f"Commit {short_sha} · {s['id']}", "repos", user, body, len(REPOS_REGISTRY))
 
 
