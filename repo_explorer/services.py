@@ -87,7 +87,7 @@ def probe_service_health(force: bool = False) -> Dict[str, Dict[str, Any]]:
         t0 = time.monotonic()
         try:
             req = urllib.request.Request(u, method="GET")
-            with urllib.request.urlopen(req, timeout=2.5) as resp:
+            with urllib.request.urlopen(req, timeout=5.5) as resp:
                 code = resp.getcode()
                 ms = int((time.monotonic() - t0) * 1000)
                 out = {"ok": 200 <= code < 400, "code": code, "ms": ms}
@@ -106,7 +106,7 @@ def probe_service_health(force: bool = False) -> Dict[str, Dict[str, Any]]:
         t.start()
         threads.append(t)
     for t in threads:
-        t.join(timeout=3.5)
+        t.join(timeout=6.5)
 
     results = {r["id"]: seen_urls.get(r.get("health_url", ""), {"ok": False, "code": 0, "ms": 0}) for r in REPOS_REGISTRY}
     with _CACHE_LOCK:
