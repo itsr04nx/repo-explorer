@@ -231,6 +231,19 @@ REPOS_REGISTRY: List[Dict[str, Any]] = [
         "runtime": f"systemd (homelab-repo-explorer :{PORT}) · Python + Pygments",
         "description": "Lightweight GitHub-style code browser, commit history & blame viewer, GitHub uplink tracker, and live production dashboard.",
     },
+    {
+        "id": "firm-brand",
+        "name": "firm-brand (Logos & Icon API)",
+        "category": "Dynamic Pages & UI",
+        "node": "a1",
+        "path": "/home/ubuntu/Workspace/firm-brand",
+        "icon": "favicon.svg",
+        "live_label": "Brand Gallery & API",
+        "live_url": "https://ui.rohan.run.place/brand/",
+        "kuma_monitor_id": 21,
+        "runtime": "RunUI Nginx CDN (ui.rohan.run.place/brand) · PNG/WEBP/ICO + JSON API",
+        "description": "Centralized source-of-truth repository for standardized gradient-squircle logos, transparent multi-size favicons, raw source renders, and manifest.json icon API.",
+    },
 ]
 
 REPO_MAP = {r["id"]: r for r in REPOS_REGISTRY}
