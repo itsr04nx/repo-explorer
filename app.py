@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import gzip
 import json
+import threading
 import mimetypes
 import os
 import urllib.parse
@@ -58,12 +60,19 @@ class RepoHandler(BaseHTTPRequestHandler):
         log.info("%s - %s", self.address_string(), fmt % args)
 
     def _send(self, code: int, body: bytes, ctype: str = "text/html; charset=utf-8", cache: str = "no-store") -> None:
+        enc = self.headers.get("Accept-Encoding", "")
+        compressible = any(t in ctype for t in ("text/", "application/json", "application/javascript", "image/svg+xml"))
+        use_gzip = compressible and len(body) > 1024 and "gzip" in enc.lower()
+        payload = gzip.compress(body, compresslevel=5) if use_gzip else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", cache)
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(payload)
 
     def _current_user(self) -> Dict[str, str]:
         return {
@@ -248,7 +257,21 @@ class RepoHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def _warm_caches() -> None:
+    try:
+        from repo_explorer.git_ops import get_repo_summary
+        from repo_explorer.services import probe_service_health
+        from repo_explorer.views_actions import _ensure_bg_refresh
+        _ensure_bg_refresh()
+        probe_service_health()
+        for r in REPOS_REGISTRY:
+            get_repo_summary(r)
+    except Exception:
+        pass
+
+
 def main() -> None:
+    threading.Thread(target=_warm_caches, daemon=True, name="cache-warmer").start()
     srv = ThreadingHTTPServer((HOST, PORT), RepoHandler)
     log.info("homelab-repo-explorer listening on %s:%s", HOST, PORT)
     srv.serve_forever()

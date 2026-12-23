@@ -163,6 +163,9 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui-loader.css?v=20261219">
   <script src="https://ui.rohan.run.place/run-ui-loader.js?v=20261219" defer></script>
   <script src="/static/app.js"></script>
+  <script src="/static/spa.js" defer></script>
+  <link rel="stylesheet" href="/static/actions.css">
+  <link rel="stylesheet" href="/static/commit_diff.css">
 </head>
 <body>
 <header class="gh-header">
@@ -197,7 +200,9 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
     <a class="gh-tab {'active' if active_tab=='search' else ''}" href="/search">Code Search</a>
   </nav>
 </header>
+<div id="spa-root">
 {body_html}
+</div>
 </body>
 </html>"""
     return html_doc.encode("utf-8")

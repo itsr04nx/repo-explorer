@@ -31,40 +31,12 @@ HOOKED_REPOS = [
 
 
 def _fetch_paperclip_statuses(force: bool = False) -> Dict[str, Dict[str, str]]:
-    """Fetch live Paperclip issue statuses (cached 10s) so Actions mirrors real execution state."""
-    now = time.time()
+    """Non-blocking cache read refreshed by background daemon thread (never stalls UI clicks)."""
+    _ensure_bg_refresh()
+    if force:
+        threading.Thread(target=_refresh_paperclip_once, daemon=True).start()
     with _PC_LOCK:
-        if not force and _PC_CACHE["by_id"] and (now - _PC_CACHE["ts"]) < 10:
-            return _PC_CACHE["by_id"]
-    by_id: Dict[str, Dict[str, str]] = {}
-    hdrs = {
-        "Host": "paperclip",
-        "remote-user": "rohan",
-        "remote-email": "rohan@rohan.run.place",
-        "remote-name": "rohan",
-        "remote-groups": "admins",
-        "Origin": PAPERCLIP_BASE_URL,
-    }
-    try:
-        req = urllib.request.Request(f"{PAPERCLIP_API_BASE}/api/companies/{PAPERCLIP_COMPANY_ID}/issues?limit=200", headers=hdrs)
-        raw = json.loads(urllib.request.urlopen(req, timeout=4).read().decode("utf-8", "replace"))
-        arr = raw if isinstance(raw, list) else raw.get("issues", raw.get("items", []))
-        for iss in arr:
-            iid = str(iss.get("id") or "")
-            if iid:
-                by_id[iid] = {
-                    "status": str(iss.get("status") or "").lower(),
-                    "identifier": str(iss.get("identifier") or ""),
-                    "title": str(iss.get("title") or ""),
-                }
-    except Exception:
-        with _PC_LOCK:
-            return _PC_CACHE["by_id"]
-    with _PC_LOCK:
-        _PC_CACHE["ts"] = now
-        _PC_CACHE["by_id"] = by_id
-    return by_id
-
+        return dict(_PC_CACHE["by_id"])
 
 def _effective_state(row: Dict[str, Any], pc_map: Dict[str, Dict[str, str]]) -> tuple[str, str]:
     """Return (visual_state, label) combining hook dispatch state + live Paperclip issue state.
@@ -107,13 +79,79 @@ def _connect_ro() -> Optional[sqlite3.Connection]:
         return None
 
 
+_TIMER_CACHE: Dict[str, Any] = {"ts": 0.0, "active": False}
+_PC_BG_STARTED = False
+
+
+def _refresh_paperclip_once() -> None:
+    by_id: Dict[str, Dict[str, str]] = {}
+    hdrs = {
+        "Host": "paperclip",
+        "remote-user": "rohan",
+        "remote-email": "rohan@rohan.run.place",
+        "remote-name": "rohan",
+        "remote-groups": "admins",
+        "Origin": PAPERCLIP_BASE_URL,
+    }
+    try:
+        req = urllib.request.Request(
+            f"{PAPERCLIP_API_BASE}/api/companies/{PAPERCLIP_COMPANY_ID}/issues?limit=200",
+            headers=hdrs,
+        )
+        raw = json.loads(urllib.request.urlopen(req, timeout=12).read().decode("utf-8", "replace"))
+        arr = raw if isinstance(raw, list) else raw.get("issues", raw.get("items", []))
+        for iss in arr:
+            iid = str(iss.get("id") or "")
+            if iid:
+                by_id[iid] = {
+                    "status": str(iss.get("status") or "").lower(),
+                    "identifier": str(iss.get("identifier") or ""),
+                    "title": str(iss.get("title") or ""),
+                }
+        with _PC_LOCK:
+            _PC_CACHE["ts"] = time.time()
+            _PC_CACHE["by_id"] = by_id
+    except Exception:
+        pass
+
+
+def _ensure_bg_refresh() -> None:
+    global _PC_BG_STARTED
+    with _PC_LOCK:
+        if _PC_BG_STARTED:
+            return
+        _PC_BG_STARTED = True
+
+    def _loop() -> None:
+        while True:
+            _refresh_paperclip_once()
+            try:
+                r = subprocess.run(
+                    ["systemctl", "is-active", "firm-doc-hook-dispatch.timer"],
+                    capture_output=True, text=True, timeout=2,
+                )
+                _TIMER_CACHE["active"] = (r.stdout.strip() == "active")
+                _TIMER_CACHE["ts"] = time.time()
+            except Exception:
+                pass
+            time.sleep(20)
+
+    threading.Thread(target=_loop, daemon=True, name="pc-status-refresh").start()
+
+
 def _timer_active() -> bool:
+    _ensure_bg_refresh()
+    if _TIMER_CACHE["ts"] > 0:
+        return bool(_TIMER_CACHE["active"])
     try:
         r = subprocess.run(
             ["systemctl", "is-active", "firm-doc-hook-dispatch.timer"],
             capture_output=True, text=True, timeout=2,
         )
-        return r.stdout.strip() == "active"
+        ok = (r.stdout.strip() == "active")
+        _TIMER_CACHE["active"] = ok
+        _TIMER_CACHE["ts"] = time.time()
+        return ok
     except Exception:
         return False
 
