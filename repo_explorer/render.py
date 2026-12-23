@@ -219,7 +219,9 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{html.escape(title)} — rohan-homelab</title>
-  <link rel="icon" href="/icons/repo.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="https://ui.rohan.run.place/brand/assets/repo/favicon-32.png">
+  <link rel="icon" type="image/x-icon" href="https://ui.rohan.run.place/brand/assets/repo/favicon.ico">
+  <link rel="apple-touch-icon" sizes="180x180" href="https://ui.rohan.run.place/brand/assets/repo/apple-touch-icon.png">
   <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui.css?v=20261221_global">
   <script>(function(){{try{{var c=document.cookie,s=c.indexOf("rui_theme=dark")!==-1?"dark":c.indexOf("rui_theme=light")!==-1?"light":localStorage.getItem("rui-theme"),t=(s==="dark"||s==="light")?s:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);}}catch(e){{}}}})();</script>
   <link rel="stylesheet" href="/static/style.css">
@@ -235,7 +237,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
 <header class="gh-header">
   <div class="gh-header-top">
     <a class="gh-logo-link" href="/">
-      <img src="/icons/repo.svg" alt="Repo Explorer">
+      <img src="https://ui.rohan.run.place/brand/assets/repo/icon-128.png" alt="Repo Explorer" style="border-radius:6px;">
       <span>rohan-homelab</span>
       <span class="gh-org-pill">repo.rohan.run.place</span>
     </a>
@@ -302,7 +304,7 @@ def render_repo_hero(s: Dict[str, Any], subtab: str, health_map: Dict[str, Any])
       <div class="repo-hero-inner">
         <div class="repo-hero-row">
           <div class="repo-hero-title">
-            <img src="/icons/{html.escape(s['icon'])}" alt="" style="width:32px;height:32px;object-fit:contain;border-radius:6px;">
+            <img src="{html.escape(s['icon'] if str(s['icon']).startswith(('http://', 'https://', '/')) else '/icons/' + str(s['icon']))}" alt="" style="width:32px;height:32px;object-fit:contain;border-radius:6px;">
             <h1 style="display:inline-flex;align-items:center;gap:4px;"><a href="/">rohan-homelab</a> <span style="color:var(--gh-fg-muted);font-weight:400;">/</span> <button type="button" class="gh-rs-hero-btn" data-repo-switcher-open="hero" aria-haspopup="dialog" aria-expanded="false" title="Switch repository (Ctrl+K)"><span>{html.escape(s['id'])}</span><svg class="gh-rs-chev" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.427 7.427l3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"/></svg></button></h1>
             <span class="gh-badge">{html.escape(s['node'])}</span>
             <span class="gh-badge {'gh-badge-green' if is_up else 'gh-badge-red'}"><span class="{dot_cls}"></span> {html.escape(s['version_str'])} ({status_txt})</span>

@@ -27,7 +27,7 @@ def render_services_matrix(user: Dict[str, str]) -> bytes:
         kuma_tag = f'<div style="font-size:11px;color:var(--gh-fg-muted);margin-top:2px;">Uptime Kuma #{kid}</div>' if (src == "uptime-kuma" and kid) else ""
         rows.append(f"""
         <tr>
-          <td><div style="display:flex;align-items:center;gap:10px;"><img src="/icons/{html.escape(s['icon'])}" style="width:28px;height:28px;object-fit:contain;border-radius:6px;"><div><a href="/repo/{html.escape(s['id'])}" style="font-weight:600;">{html.escape(s['name'])}</a><div style="font-size:12px;color:var(--gh-fg-muted);">{html.escape(s['category'])}</div></div></div></td>
+          <td><div style="display:flex;align-items:center;gap:10px;"><img src="{html.escape(s['icon'] if str(s['icon']).startswith(('http://', 'https://', '/')) else '/icons/' + str(s['icon']))}" style="width:28px;height:28px;object-fit:contain;border-radius:6px;"><div><a href="/repo/{html.escape(s['id'])}" style="font-weight:600;">{html.escape(s['name'])}</a><div style="font-size:12px;color:var(--gh-fg-muted);">{html.escape(s['category'])}</div></div></div></td>
           <td><span class="gh-badge {'gh-badge-green' if is_up else 'gh-badge-red'}" title="{html.escape(tip)}"><span class="{'live-dot' if is_up else 'live-dot down'}"></span> {h.get('code', 0)} · {h.get('ms', 0)}ms</span>{kuma_tag}</td>
           <td class="mono" style="font-size:12px;">{html.escape(s['version_str'])}</td>
           <td style="font-size:12px;">{html.escape(s['runtime'])}</td>
@@ -70,7 +70,7 @@ def render_uplink_list(user: Dict[str, str]) -> bytes:
         cards.append(f"""
         <div class="repo-card" data-repo-card data-category="all" data-search="{html.escape(full + ' ' + (repo.get('description') or '') + ' ' + lang)}">
           <div class="repo-card-top">
-            <img class="repo-icon-img" src="/icons/{html.escape(local['icon']) if local else 'repo.svg'}" alt="">
+            <img class="repo-icon-img" src="{html.escape(local['icon']) if (local and str(local['icon']).startswith(('http://','https://','/'))) else ('/icons/' + html.escape(local['icon']) if local else 'https://ui.rohan.run.place/brand/assets/repo/icon-128.png')}" alt="">
             <div style="min-width:0;flex:1;">
               <div class="repo-card-title-row">
                 <a class="repo-card-name" href="/uplink/{html.escape(full)}">{html.escape(full)}</a>
@@ -119,7 +119,7 @@ def render_uplink_repo(owner: str, name: str, rel_path: str, blob_mode: bool, us
       <div class="repo-hero-inner">
         <div class="repo-hero-row">
           <div class="repo-hero-title">
-            <img src="/icons/{html.escape(linked['icon']) if linked else 'repo.svg'}" style="width:30px;height:30px;object-fit:contain;border-radius:6px;">
+            <img src="{html.escape(linked['icon']) if (linked and str(linked['icon']).startswith(('http://','https://','/'))) else ('/icons/' + html.escape(linked['icon']) if linked else 'https://ui.rohan.run.place/brand/assets/repo/icon-128.png')}" style="width:30px;height:30px;object-fit:contain;border-radius:6px;">
             <h1><a href="/uplink">GitHub Uplink</a> / <a href="/uplink/{html.escape(slug)}">{html.escape(slug)}</a></h1>
             <span class="gh-badge gh-badge-blue">GitHub Source of Truth · {html.escape(branch)}</span>
           </div>
@@ -207,7 +207,7 @@ def render_global_activity(user: Dict[str, str]) -> bytes:
         rows.append(f"""
         <div class="commit-row">
           <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
-            <img src="/icons/{html.escape(e['icon'])}" style="width:24px;height:24px;object-fit:contain;border-radius:4px;">
+            <img src="{html.escape(e['icon'] if str(e['icon']).startswith(('http://', 'https://', '/')) else '/icons/' + str(e['icon']))}" style="width:24px;height:24px;object-fit:contain;border-radius:4px;">
             <div style="min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <a class="gh-badge gh-badge-blue" href="/repo/{html.escape(e['repo_id'])}">{html.escape(e['repo_id'])}</a>
@@ -244,7 +244,7 @@ def render_search(q: str, user: Dict[str, str]) -> bytes:
                     if len(parts) == 3:
                         matches.append({"repo_id": r["id"], "icon": r["icon"], "file": parts[0], "line": parts[1], "text": parts[2][:220]})
     rows = "".join(
-        f'<div class="commit-row"><div style="min-width:0;flex:1;"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><img src="/icons/{html.escape(m["icon"])}" style="width:18px;height:18px;"><a class="gh-badge gh-badge-blue" href="/repo/{html.escape(m["repo_id"])}">{html.escape(m["repo_id"])}</a><a class="mono" href="/repo/{html.escape(m["repo_id"])}/blob/HEAD/{urllib.parse.quote(m["file"])}#L{m["line"]}">{html.escape(m["file"])}:{m["line"]}</a></div><pre class="mono" style="margin:0;font-size:12px;color:var(--gh-fg-muted);overflow-x:auto;">{html.escape(m["text"])}</pre></div></div>'
+        f'<div class="commit-row"><div style="min-width:0;flex:1;"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><img src="{html.escape(m["icon"] if str(m["icon"]).startswith(("http://", "https://", "/")) else "/icons/" + str(m["icon"]))}" style="width:18px;height:18px;"><a class="gh-badge gh-badge-blue" href="/repo/{html.escape(m["repo_id"])}">{html.escape(m["repo_id"])}</a><a class="mono" href="/repo/{html.escape(m["repo_id"])}/blob/HEAD/{urllib.parse.quote(m["file"])}#L{m["line"]}">{html.escape(m["file"])}:{m["line"]}</a></div><pre class="mono" style="margin:0;font-size:12px;color:var(--gh-fg-muted);overflow-x:auto;">{html.escape(m["text"])}</pre></div></div>'
         for m in matches[:100]
     )
     body = f"""

@@ -214,7 +214,7 @@
       : '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" opacity="0.5"><path d="M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z"/></svg>';
     return (
       `<a class="gh-rs-item${isAct ? " active" : ""}" href="${esc(href)}" role="option" aria-selected="${isAct}" data-rs-idx="${idx}" data-rs-repo="${esc(r.id)}">` +
-      `<img class="gh-rs-item-ico" src="/icons/${esc(r.icon || "repo.svg")}" alt="">` +
+      `<img class="gh-rs-item-ico" src="${esc((r.icon && /^https?:\/\//.test(r.icon)) ? r.icon : "https://ui.rohan.run.place/brand/assets/repo/icon-128.png")}" alt="">` +
       `<div class="gh-rs-item-body">` +
       `<div class="gh-rs-item-top">` +
       `<span class="gh-rs-item-id"><span class="gh-rs-item-org">rohan-homelab/</span>${highlight(r.id, tokens)}</span>` +

@@ -83,7 +83,7 @@ def render_home(user: Dict[str, str]) -> bytes:
         <div class="repo-card" data-repo-card data-category="{html.escape(s['category'])}" data-search="{html.escape(s['id'] + ' ' + s['name'] + ' ' + s['description'] + ' ' + s['category'] + ' ' + s['live_url'])}">
           <div class="repo-card-top">
             <a href="{html.escape(s['live_url'])}" target="_blank" rel="noopener" title="Open {html.escape(s['live_label'])}">
-              <img class="repo-icon-img" src="/icons/{html.escape(s['icon'])}" alt="">
+              <img class="repo-icon-img" src="{html.escape(s['icon'] if str(s['icon']).startswith(('http://', 'https://', '/')) else '/icons/' + str(s['icon']))}" alt="">
             </a>
             <div style="min-width:0;flex:1;">
               <div class="repo-card-title-row">
