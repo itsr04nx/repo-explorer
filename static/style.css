@@ -547,3 +547,46 @@ code, pre, .mono {
 .gh-table th, .gh-table td { padding: 10px 14px; border-bottom: 1px solid var(--gh-border-muted); text-align: left; vertical-align: middle; }
 .gh-table th { background: var(--gh-bg-subtle); color: var(--gh-fg-muted); font-weight: 600; font-size: 12px; }
 .gh-table tr:hover td { background: var(--gh-bg-subtle); }
+
+
+/* Exact GitHub Primer Monospace Code Typography */
+:root,
+html[data-theme="light"],
+html[data-theme="dark"] {
+  --gh-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+.code-table-wrap,
+.code-table,
+.line-num,
+.line-code,
+.line-code pre,
+.line-code .highlight,
+.diff-table,
+.diff-num,
+.diff-code,
+.diff-hunk,
+.blame-meta,
+.markdown-body pre,
+.markdown-body pre code,
+.markdown-body code,
+.ga-console,
+code,
+pre,
+.mono {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace !important;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+.code-table-wrap,
+.code-table,
+.line-num,
+.line-code,
+.diff-table,
+.diff-num,
+.diff-code {
+  font-size: 12px;
+  line-height: 20px;
+  tab-size: 4;
+}
