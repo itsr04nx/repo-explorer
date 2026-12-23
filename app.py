@@ -27,6 +27,13 @@ from repo_explorer.config import (
 from repo_explorer.git_ops import _run, read_blob
 from repo_explorer.render import build_pygments_css, page_shell
 from repo_explorer.services import resolve_avatar_file
+from repo_explorer.views_actions import (
+    render_action_run_detail,
+    render_actions_page,
+    run_hook_dispatch,
+    run_hook_requeue,
+    run_hook_skip,
+)
 from repo_explorer.views_portal import (
     render_global_activity,
     render_search,
@@ -127,6 +134,20 @@ class RepoHandler(BaseHTTPRequestHandler):
         if path == "/services":
             return self._send(200, render_services_matrix(user))
 
+        if path == "/actions":
+            return self._send(200, render_actions_page(
+                user,
+                repo_filter=(qs.get("repo") or [""])[0],
+                status_filter=(qs.get("status") or [""])[0],
+                q=(qs.get("q") or [""])[0],
+                flash_msg=(qs.get("msg") or [""])[0],
+            ))
+
+        if path.startswith("/actions/"):
+            raw_id = path[len("/actions/"):].strip("/").split("/")[0]
+            if raw_id.isdigit():
+                return self._send(200, render_action_run_detail(int(raw_id), user, flash_msg=(qs.get("msg") or [""])[0]))
+
         if path == "/activity":
             return self._send(200, render_global_activity(user))
 
@@ -178,10 +199,53 @@ class RepoHandler(BaseHTTPRequestHandler):
                 return self._send(200, render_commit_diff(rcfg, parts[2], user))
             if action == "contributors":
                 return self._send(200, render_contributors(rcfg, user))
+            if action == "actions":
+                return self._send(200, render_actions_page(
+                    user,
+                    repo_filter=rcfg["id"],
+                    status_filter=(qs.get("status") or [""])[0],
+                    q=(qs.get("q") or [""])[0],
+                    rcfg=rcfg,
+                    flash_msg=(qs.get("msg") or [""])[0],
+                ))
             if action == "live":
                 return self._send(200, render_repo_live(rcfg, user))
 
         return self._send(404, page_shell("404", "repos", user, "<div class='gh-container'><div class='gh-box' style='padding:20px;'>Page not found.</div></div>"))
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(parsed.path)
+        msg = ""
+        target = "/actions"
+
+        if path == "/actions/dispatch":
+            msg = run_hook_dispatch()
+            ref = self.headers.get("Referer", "")
+            if ref and "/actions" in ref:
+                rp = urllib.parse.urlparse(ref)
+                target = rp.path or "/actions"
+        elif path.startswith("/actions/"):
+            parts = path[len("/actions/"):].strip("/").split("/")
+            if len(parts) == 2 and parts[0].isdigit():
+                rid = int(parts[0])
+                target = f"/actions/{rid}"
+                if parts[1] == "skip":
+                    msg = run_hook_skip(rid)
+                elif parts[1] == "requeue":
+                    msg = run_hook_requeue(rid)
+                else:
+                    return self._send(404, b"Unknown action", "text/plain")
+            else:
+                return self._send(404, b"Unknown action", "text/plain")
+        else:
+            return self._send(404, b"Not found", "text/plain")
+
+        loc = f"{target}?msg={urllib.parse.quote(msg[:180])}"
+        self.send_response(303)
+        self.send_header("Location", loc)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 def main() -> None:

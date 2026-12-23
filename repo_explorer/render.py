@@ -190,6 +190,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   </div>
   <nav class="gh-nav-tabs">
     <a class="gh-tab {'active' if active_tab=='repos' else ''}" href="/">Core Repositories <span class="gh-counter">{core_count or len(REPOS_REGISTRY)}</span></a>
+    <a class="gh-tab {'active' if active_tab=='actions' else ''}" href="/actions">Actions</a>
     <a class="gh-tab {'active' if active_tab=='services' else ''}" href="/services">Live Production Apps</a>
     <a class="gh-tab {'active' if active_tab=='uplink' else ''}" href="/uplink">GitHub Uplink {f'<span class=\"gh-counter\">{gh_count}</span>' if gh_count else ''}</a>
     <a class="gh-tab {'active' if active_tab=='activity' else ''}" href="/activity">Audit &amp; History</a>
@@ -238,6 +239,7 @@ def render_repo_hero(s: Dict[str, Any], subtab: str, health_map: Dict[str, Any])
         <div class="repo-subtabs">
           <a class="gh-tab {'active' if subtab=='code' else ''}" href="/repo/{rid}">Code</a>
           <a class="gh-tab {'active' if subtab=='commits' else ''}" href="/repo/{rid}/commits">Commits <span class="gh-counter">{s['commit_count']}</span></a>
+          <a class="gh-tab {'active' if subtab=='actions' else ''}" href="/repo/{rid}/actions">Actions</a>
           <a class="gh-tab {'active' if subtab=='contributors' else ''}" href="/repo/{rid}/contributors">Who Modified</a>
           <a class="gh-tab {'active' if subtab=='live' else ''}" href="/repo/{rid}/live">Live Production &amp; Uplink</a>
         </div>
