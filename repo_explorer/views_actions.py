@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 
 from .config import REPOS_REGISTRY, REPO_MAP
 from .git_ops import get_repo_summary, rel_time
-from .render import page_shell, render_repo_hero
+from .render import linkify_paperclip_ids, page_shell, render_commit_link, render_repo_hero
 from .services import probe_service_health
 
 HOOK_DB_PATH = Path("/var/lib/firm-doc-hook/events.db")
@@ -352,7 +352,7 @@ def render_actions_page(
             <div class="ga-row">
               <div class="ga-row-ico">{_status_icon(vis)}</div>
               <div class="ga-row-main">
-                <a class="ga-row-title" href="/actions/{rid}">{subj}</a>
+                <span class="ga-row-title">{render_commit_link(r["subject"], f"/actions/{rid}", cls="ga-row-title")}</span>
                 <div class="ga-row-meta">
                   <span class="mono">#{rid}</span>
                   <span>·</span>
@@ -576,7 +576,7 @@ def render_action_run_detail(run_id: int, user: Dict[str, str], flash_msg: str =
           <div style="display:flex;gap:10px;align-items:flex-start;min-width:0;flex:1;">
             <div style="margin-top:3px;">{_status_icon(vis)}</div>
             <div style="min-width:0;">
-              <h2 class="ga-h2" style="margin:0 0 4px;">{html.escape(row['subject'])}</h2>
+              <h2 class="ga-h2" style="margin:0 0 4px;">{linkify_paperclip_ids(row['subject'])}</h2>
               <div class="ga-row-meta">
                 <span class="ga-status-pill ga-st-{vis}">{html.escape(vis_lbl)}</span>
                 <span class="mono">#{run_id}</span>

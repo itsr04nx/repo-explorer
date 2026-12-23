@@ -1,4 +1,4 @@
-/* Lightweight Zero-Reload SPA Engine for repo.rohan.run.place (Turbo / Next.js-style soft navigation) */
+/* Lightweight Zero-Reload SPA Engine for repo.rohan.run.place (GitHub Turbo-style transitions & progress bar) */
 (function () {
   "use strict";
 
@@ -7,37 +7,59 @@
   const cache = new Map(); // url -> { html, ts }
   let navSeq = 0;
   let barTimer = null;
+  let barTrickle = null;
+  let curWidth = 0;
 
   function ensureBar() {
     let bar = document.getElementById("spa-progress");
     if (!bar) {
       bar = document.createElement("div");
       bar.id = "spa-progress";
-      bar.style.cssText =
-        "position:fixed;top:0;left:0;height:2px;width:0;z-index:9999;" +
-        "background:var(--gh-accent,#3b82f6);opacity:0;pointer-events:none;" +
-        "transition:width 180ms ease,opacity 180ms ease;";
+      bar.className = "gh-turbo-bar";
       document.body.appendChild(bar);
     }
     return bar;
   }
 
+  function setBar(pct) {
+    curWidth = pct;
+    const bar = ensureBar();
+    bar.style.width = pct + "%";
+  }
+
   function barStart() {
     const bar = ensureBar();
     clearTimeout(barTimer);
-    bar.style.opacity = "1";
-    bar.style.width = "30%";
-    barTimer = setTimeout(() => { bar.style.width = "72%"; }, 140);
+    clearInterval(barTrickle);
+    bar.classList.remove("done");
+    bar.style.transition = "none";
+    setBar(0);
+    // Delay slightly so instant cached hits don't flicker at all (exact GitHub Turbo feel)
+    barTimer = setTimeout(() => {
+      bar.classList.add("active");
+      bar.style.transition = "width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease";
+      setBar(18);
+      barTrickle = setInterval(() => {
+        if (curWidth < 86) {
+          setBar(curWidth + Math.max(1.2, (88 - curWidth) * 0.14));
+        }
+      }, 240);
+    }, 90);
   }
 
   function barDone() {
     const bar = ensureBar();
     clearTimeout(barTimer);
-    bar.style.width = "100%";
+    clearInterval(barTrickle);
+    if (!bar.classList.contains("active")) return;
+    bar.style.transition = "width 140ms ease-out, opacity 220ms ease 100ms";
+    setBar(100);
+    bar.classList.add("done");
     barTimer = setTimeout(() => {
-      bar.style.opacity = "0";
-      setTimeout(() => { bar.style.width = "0"; }, 180);
-    }, 120);
+      bar.classList.remove("active", "done");
+      bar.style.transition = "none";
+      setBar(0);
+    }, 340);
   }
 
   function cacheSet(url, html) {
@@ -105,6 +127,7 @@
   function runScripts(container) {
     const scripts = Array.from(container.querySelectorAll("script"));
     for (const old of scripts) {
+      if ((old.type || "").toLowerCase() === "application/json") continue;
       const s = document.createElement("script");
       for (const attr of old.attributes) s.setAttribute(attr.name, attr.value);
       if (!old.src) s.textContent = old.textContent;
@@ -121,12 +144,10 @@
       return;
     }
 
-    // Keep persistent header/theme/CSS; update active nav tabs & counters
     const newTabs = doc.querySelector(".gh-nav-tabs");
     const curTabs = document.querySelector(".gh-nav-tabs");
     if (newTabs && curTabs) curTabs.innerHTML = newTabs.innerHTML;
 
-    // Ensure any route-specific CSS (e.g. actions.css / commit_diff.css) is loaded
     syncHeadLinks(doc);
     newRoot.querySelectorAll('link[rel="stylesheet"]').forEach((l) => {
       const href = l.getAttribute("href");
@@ -138,10 +159,13 @@
       }
     });
 
+    // Smooth GitHub-style fade-in swap (no bright spinner, no white flash)
+    curRoot.classList.remove("spa-enter");
     curRoot.innerHTML = newRoot.innerHTML;
     document.title = doc.title || document.title;
+    void curRoot.offsetWidth;
+    curRoot.classList.add("spa-enter");
 
-    // Re-execute scripts inside swapped view (e.g. commit_diff.js, actions auto-refresh)
     runScripts(curRoot);
 
     if (push) {
@@ -159,15 +183,24 @@
     const full = u.pathname + u.search;
     const hash = u.hash || "";
     const mySeq = ++navSeq;
-    barStart();
+    const curRoot = document.getElementById("spa-root");
+    const isHit = Boolean(cacheGet(full));
+    if (!isHit) {
+      barStart();
+      if (curRoot) curRoot.classList.add("spa-loading");
+    }
     try {
       const html = await fetchHtml(full);
       if (mySeq !== navSeq) return;
+      if (curRoot) curRoot.classList.remove("spa-loading");
       applyHtml(full, html, push, hash);
     } catch {
       location.href = rawUrl;
     } finally {
-      if (mySeq === navSeq) barDone();
+      if (mySeq === navSeq) {
+        if (curRoot) curRoot.classList.remove("spa-loading");
+        barDone();
+      }
     }
   }
 

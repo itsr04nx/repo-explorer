@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import html
+import json
 import os
 import re
 import urllib.parse
@@ -146,6 +147,69 @@ def render_markdown(md_text: str, repo_id: Optional[str] = None, ref: str = "mai
     return "\n".join(out)
 
 
+_PAPERCLIP_ID_RE = re.compile(r"\b(ROH-\d+)\b")
+_PAPERCLIP_ISSUE_URL = "https://paperclip.rohan.run.place/ROH/issues/"
+
+
+def linkify_paperclip_ids(text: str) -> str:
+    """HTML-escape text and strictly autolink uppercase Paperclip issue IDs (ROH-<digits>)."""
+    escaped = html.escape(text or "")
+    return _PAPERCLIP_ID_RE.sub(
+        lambda m: (
+            f'<a class="gh-pc-link mono" '
+            f'href="{_PAPERCLIP_ISSUE_URL}{m.group(1)}" '
+            f'target="_blank" rel="noopener" '
+            f'title="Open {m.group(1)} in Paperclip">{m.group(1)}</a>'
+        ),
+        escaped,
+    )
+
+
+def render_commit_link(text: str, href: str, cls: str = "", style: str = "", ext: bool = False) -> str:
+    """Render commit message linking normal text to commit href and strict ROH-<digits> to Paperclip (no nested <a>)."""
+    raw = text or ""
+    if not _PAPERCLIP_ID_RE.search(raw):
+        ca = f' class="{cls}"' if cls else ""
+        sa = f' style="{style}"' if style else ""
+        ea = ' target="_blank" rel="noopener"' if ext else ""
+        return f'<a{ca} href="{html.escape(href)}"{sa}{ea}>{html.escape(raw)}</a>'
+    ca = f' class="{cls}"' if cls else ""
+    sa = f' style="{style}"' if style else ""
+    ea = ' target="_blank" rel="noopener"' if ext else ""
+    ehref = html.escape(href)
+    parts: List[str] = []
+    pos = 0
+    for m in _PAPERCLIP_ID_RE.finditer(raw):
+        seg = raw[pos:m.start()]
+        if seg:
+            parts.append(f'<a{ca} href="{ehref}"{sa}{ea}>{html.escape(seg)}</a>')
+        pid = m.group(1)
+        parts.append(
+            f'<a class="gh-pc-link mono" href="{_PAPERCLIP_ISSUE_URL}{pid}" '
+            f'target="_blank" rel="noopener" title="Open {pid} in Paperclip">{pid}</a>'
+        )
+        pos = m.end()
+    tail = raw[pos:]
+    if tail:
+        parts.append(f'<a{ca} href="{ehref}"{sa}{ea}>{html.escape(tail)}</a>')
+    return "".join(parts)
+
+
+def _repo_switcher_json() -> str:
+    items = [
+        {
+            "id": r["id"],
+            "name": r.get("name") or r["id"],
+            "category": r.get("category") or "",
+            "node": r.get("node") or "",
+            "icon": r.get("icon") or "repo.svg",
+            "desc": r.get("description") or "",
+        }
+        for r in REPOS_REGISTRY
+    ]
+    return json.dumps(items, separators=(",", ":")).replace("</", "<\\/")
+
+
 def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str, core_count: int = 0, gh_count: int = 0) -> bytes:
     avatar = render_avatar(user.get("name") or user.get("user") or "rohan", user.get("email", ""), size=26)
     disp = html.escape(user.get("name") or user.get("user") or "User")
@@ -160,12 +224,12 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <script>(function(){{try{{var c=document.cookie,s=c.indexOf("rui_theme=dark")!==-1?"dark":c.indexOf("rui_theme=light")!==-1?"light":localStorage.getItem("rui-theme"),t=(s==="dark"||s==="light")?s:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);}}catch(e){{}}}})();</script>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/pygments.css">
-  <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui-loader.css?v=20261219">
-  <script src="https://ui.rohan.run.place/run-ui-loader.js?v=20261219" defer></script>
-  <script src="/static/app.js"></script>
-  <script src="/static/spa.js" defer></script>
+  <link rel="stylesheet" href="/static/repo_switcher.css?v=20261223_1">
   <link rel="stylesheet" href="/static/actions.css">
   <link rel="stylesheet" href="/static/commit_diff.css">
+  <script src="/static/app.js"></script>
+  <script src="/static/spa.js?v=20261223_1" defer></script>
+  <script src="/static/repo_switcher.js?v=20261223_1" defer></script>
 </head>
 <body>
 <header class="gh-header">
@@ -175,6 +239,12 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
       <span>rohan-homelab</span>
       <span class="gh-org-pill">repo.rohan.run.place</span>
     </a>
+    <button type="button" class="gh-rs-header-btn" data-repo-switcher-open="header" aria-haspopup="dialog" aria-expanded="false" title="Switch repository (Ctrl+K)">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8Z"/></svg>
+      <span class="gh-rs-header-label">Repos</span>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.427 7.427l3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"/></svg>
+      <span class="gh-rs-kbd">Ctrl+K</span>
+    </button>
     <form class="gh-search-form" action="/search" method="get">
       <svg class="gh-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>
       <input id="global-search" class="gh-search-input" type="search" name="q" placeholder="Search code, files, commits across repos...">
@@ -200,6 +270,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
     <a class="gh-tab {'active' if active_tab=='search' else ''}" href="/search">Code Search</a>
   </nav>
 </header>
+<script type="application/json" id="repo-switcher-data">{_repo_switcher_json()}</script>
 <div id="spa-root">
 {body_html}
 </div>
@@ -232,7 +303,7 @@ def render_repo_hero(s: Dict[str, Any], subtab: str, health_map: Dict[str, Any])
         <div class="repo-hero-row">
           <div class="repo-hero-title">
             <img src="/icons/{html.escape(s['icon'])}" alt="" style="width:32px;height:32px;object-fit:contain;border-radius:6px;">
-            <h1><a href="/">rohan-homelab</a> / <a href="/repo/{rid}">{html.escape(s['id'])}</a></h1>
+            <h1 style="display:inline-flex;align-items:center;gap:4px;"><a href="/">rohan-homelab</a> <span style="color:var(--gh-fg-muted);font-weight:400;">/</span> <button type="button" class="gh-rs-hero-btn" data-repo-switcher-open="hero" aria-haspopup="dialog" aria-expanded="false" title="Switch repository (Ctrl+K)"><span>{html.escape(s['id'])}</span><svg class="gh-rs-chev" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.427 7.427l3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"/></svg></button></h1>
             <span class="gh-badge">{html.escape(s['node'])}</span>
             <span class="gh-badge {'gh-badge-green' if is_up else 'gh-badge-red'}"><span class="{dot_cls}"></span> {html.escape(s['version_str'])} ({status_txt})</span>
           </div>

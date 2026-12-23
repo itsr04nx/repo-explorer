@@ -25,7 +25,9 @@ from .render import (
     highlight_lines,
     icon_dir_svg,
     icon_file_svg,
+    linkify_paperclip_ids,
     page_shell,
+    render_commit_link,
     render_markdown,
     render_repo_hero,
 )
@@ -197,7 +199,7 @@ def render_repo_tree(repo_cfg: Dict[str, Any], ref: str, rel_path: str, user: Di
             readme_candidate = e["path"]
         href = f"/repo/{rid}/{'tree' if is_dir else 'blob'}/{ref_q}/{urllib.parse.quote(e['path'])}"
         cmt = e.get("commit")
-        cmt_cell = f'<a class="file-msg" href="/repo/{rid}/commit/{cmt["sha"]}" style="color:var(--gh-fg-muted);">{html.escape(cmt["msg"])}</a>' if cmt else '<span class="file-msg">—</span>'
+        cmt_cell = render_commit_link(cmt["msg"], f"/repo/{rid}/commit/{cmt['sha']}", cls="file-msg", style="color:var(--gh-fg-muted);") if cmt else '<span class="file-msg">—</span>'
         auth_cell = f'<span class="file-author">{html.escape(cmt["author"])}</span>' if cmt else '<span class="file-author">—</span>'
         time_cell = f'<span class="file-time">{rel_time(cmt["ts"])}</span>' if cmt else '<span class="file-time">—</span>'
         rows.append(
@@ -260,7 +262,7 @@ def render_repo_tree(repo_cfg: Dict[str, Any], ref: str, rel_path: str, user: Di
               <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
                 {head_avatar}
                 <strong>{html.escape(s['last_author'])}</strong>
-                <a href="/repo/{rid}/commit/{s['head_sha']}" style="color:var(--gh-fg-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{html.escape(s['last_msg'])}</a>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{render_commit_link(s['last_msg'], f"/repo/{rid}/commit/{s['head_sha']}", style="color:var(--gh-fg-muted);")}</span>
               </div>
               <div style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--gh-fg-muted);">
                 <a class="mono" href="/repo/{rid}/commit/{s['head_sha']}">{html.escape(s['short_sha'])}</a>
@@ -450,7 +452,7 @@ def render_commits_list(repo_cfg: Dict[str, Any], ref: str, filter_path: str, us
             rows.append(f"""
             <div class="commit-row">
               <div style="min-width:0;flex:1;">
-                <a href="/repo/{rid}/commit/{c['sha']}" style="font-weight:600;color:var(--gh-fg);">{html.escape(c['msg'])}</a>
+                {render_commit_link(c['msg'], f"/repo/{rid}/commit/{c['sha']}", style="font-weight:600;color:var(--gh-fg);")}
                 <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--gh-fg-muted);margin-top:3px;">
                   {av} <strong>{html.escape(c['author'])}</strong> committed {rel_time(c['ts'])}
                 </div>
@@ -618,8 +620,8 @@ def render_commit_diff(repo_cfg: Dict[str, Any], sha: str, user: Dict[str, str])
       <div class="gh-box">
         <div class="gh-box-header">
           <div>
-            <h2 style="margin:0;font-size:17px;">{html.escape(subj)}</h2>
-            {f'<pre style="margin:8px 0 0;font-size:12.5px;color:var(--gh-fg-muted);white-space:pre-wrap;">{html.escape(body_txt)}</pre>' if body_txt else ''}
+            <h2 style="margin:0;font-size:17px;">{linkify_paperclip_ids(subj)}</h2>
+            {f'<pre style="margin:8px 0 0;font-size:12.5px;color:var(--gh-fg-muted);white-space:pre-wrap;">{linkify_paperclip_ids(body_txt)}</pre>' if body_txt else ''}
           </div>
           <a class="gh-btn gh-btn-sm" href="/repo/{rid}/tree/{full_sha}">Browse files</a>
         </div>
@@ -723,7 +725,7 @@ def render_repo_live(repo_cfg: Dict[str, Any], user: Dict[str, str]) -> bytes:
                 msg = (cm.get("message") or "").splitlines()[0]
                 auth = (cm.get("author") or {}).get("name", "")
                 dt = parse_iso_rel((cm.get("author") or {}).get("date", ""))
-                cmt_rows += f'<div class="commit-row"><div><a href="{html.escape(c.get("html_url", "#"))}" target="_blank" rel="noopener">{html.escape(msg)}</a><div style="font-size:12px;color:var(--gh-fg-muted);">{html.escape(auth)} · {dt}</div></div><span class="mono gh-badge">{sha[:7]}</span></div>'
+                cmt_rows += f'<div class="commit-row"><div>{render_commit_link(msg, c.get("html_url", "#"), ext=True)}<div style="font-size:12px;color:var(--gh-fg-muted);">{html.escape(auth)} · {dt}</div></div><span class="mono gh-badge">{sha[:7]}</span></div>'
         uplink_block = f"""
         <div class="gh-box">
           <div class="gh-box-header">

@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 
 from .config import LANG_COLORS, REPOS_REGISTRY
 from .git_ops import format_size, get_repo_summary, git, parse_iso_rel, rel_time
-from .render import highlight_lines, icon_dir_svg, icon_file_svg, page_shell, render_markdown
+from .render import highlight_lines, icon_dir_svg, icon_file_svg, page_shell, render_commit_link, render_markdown
 from .services import gh_api_cached, probe_service_health, render_avatar, resolve_repo_endpoints
 
 def render_services_matrix(user: Dict[str, str]) -> bytes:
@@ -170,7 +170,7 @@ def render_uplink_repo(owner: str, name: str, rel_path: str, blob_mode: bool, us
             msg = (cm.get("message") or "").splitlines()[0]
             auth = (cm.get("author") or {}).get("name", "")
             dt = parse_iso_rel((cm.get("author") or {}).get("date", ""))
-            cmt_list += f'<div class="commit-row"><div><a href="{html.escape(c.get("html_url", "#"))}" target="_blank" rel="noopener">{html.escape(msg)}</a><div style="font-size:12px;color:var(--gh-fg-muted);">{html.escape(auth)} · {dt}</div></div><span class="mono gh-badge">{c.get("sha", "")[:7]}</span></div>'
+            cmt_list += f'<div class="commit-row"><div>{render_commit_link(msg, c.get("html_url", "#"), ext=True)}<div style="font-size:12px;color:var(--gh-fg-muted);">{html.escape(auth)} · {dt}</div></div><span class="mono gh-badge">{c.get("sha", "")[:7]}</span></div>'
 
     body = f"""{header}
     <main class="gh-container">
@@ -211,7 +211,7 @@ def render_global_activity(user: Dict[str, str]) -> bytes:
             <div style="min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <a class="gh-badge gh-badge-blue" href="/repo/{html.escape(e['repo_id'])}">{html.escape(e['repo_id'])}</a>
-                <a href="/repo/{html.escape(e['repo_id'])}/commit/{e['sha']}" style="font-weight:600;color:var(--gh-fg);">{html.escape(e['msg'])}</a>
+                {render_commit_link(e['msg'], f"/repo/{html.escape(e['repo_id'])}/commit/{e['sha']}", style="font-weight:600;color:var(--gh-fg);")}
               </div>
               <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--gh-fg-muted);margin-top:3px;">
                 {render_avatar(e['author'], e['email'], 18)} <strong>{html.escape(e['author'])}</strong> modified {rel_time(e['ts'])}
