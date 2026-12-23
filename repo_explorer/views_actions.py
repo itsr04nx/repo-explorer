@@ -6,7 +6,10 @@ import html
 import json
 import sqlite3
 import subprocess
+import threading
+import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -17,10 +20,80 @@ from .services import probe_service_health
 
 HOOK_DB_PATH = Path("/var/lib/firm-doc-hook/events.db")
 PAPERCLIP_BASE_URL = "https://paperclip.rohan.run.place"
+PAPERCLIP_API_BASE = "http://172.30.0.7:3100"
+PAPERCLIP_COMPANY_ID = "3686b526-37c3-493b-957b-722b30270cef"
+_PC_CACHE: Dict[str, Any] = {"ts": 0.0, "by_id": {}}
+_PC_LOCK = threading.Lock()
 HOOKED_REPOS = [
     "myai", "browser-gateway", "browser-infra", "authelia-nginx", "ai-gateway",
     "paperclip", "db-explorer", "jobs", "incident-viewer", "repo-explorer", "run-ui",
 ]
+
+
+def _fetch_paperclip_statuses(force: bool = False) -> Dict[str, Dict[str, str]]:
+    """Fetch live Paperclip issue statuses (cached 10s) so Actions mirrors real execution state."""
+    now = time.time()
+    with _PC_LOCK:
+        if not force and _PC_CACHE["by_id"] and (now - _PC_CACHE["ts"]) < 10:
+            return _PC_CACHE["by_id"]
+    by_id: Dict[str, Dict[str, str]] = {}
+    hdrs = {
+        "Host": "paperclip",
+        "remote-user": "rohan",
+        "remote-email": "rohan@rohan.run.place",
+        "remote-name": "rohan",
+        "remote-groups": "admins",
+        "Origin": PAPERCLIP_BASE_URL,
+    }
+    try:
+        req = urllib.request.Request(f"{PAPERCLIP_API_BASE}/api/companies/{PAPERCLIP_COMPANY_ID}/issues?limit=200", headers=hdrs)
+        raw = json.loads(urllib.request.urlopen(req, timeout=4).read().decode("utf-8", "replace"))
+        arr = raw if isinstance(raw, list) else raw.get("issues", raw.get("items", []))
+        for iss in arr:
+            iid = str(iss.get("id") or "")
+            if iid:
+                by_id[iid] = {
+                    "status": str(iss.get("status") or "").lower(),
+                    "identifier": str(iss.get("identifier") or ""),
+                    "title": str(iss.get("title") or ""),
+                }
+    except Exception:
+        with _PC_LOCK:
+            return _PC_CACHE["by_id"]
+    with _PC_LOCK:
+        _PC_CACHE["ts"] = now
+        _PC_CACHE["by_id"] = by_id
+    return by_id
+
+
+def _effective_state(row: Dict[str, Any], pc_map: Dict[str, Dict[str, str]]) -> tuple[str, str]:
+    """Return (visual_state, label) combining hook dispatch state + live Paperclip issue state.
+    visual_state in: queued | running | success | error | skipped
+    """
+    hst = str(row.get("status") or "")
+    if hst == "pending":
+        return "queued", "Queued (debounce)"
+    if hst == "skipped":
+        return "skipped", "Skipped"
+    if hst == "error":
+        return "error", "Failed"
+    if hst == "dispatched":
+        iid = str(row.get("paperclip_issue_id") or "")
+        pc_st = (pc_map.get(iid) or {}).get("status", "")
+        if pc_st in ("done", "completed", "closed"):
+            return "success", "Completed"
+        if pc_st in ("in_progress", "running"):
+            return "running", "In progress"
+        if pc_st in ("in_review",):
+            return "running", "In review"
+        if pc_st in ("blocked",):
+            return "error", "Blocked"
+        if pc_st in ("cancelled", "canceled"):
+            return "skipped", "Cancelled"
+        if pc_st in ("todo", "backlog", "open", "pending"):
+            return "queued", "Waiting for agent"
+        return "running", "Dispatched"
+    return "queued", hst.title()
 
 
 def _connect_ro() -> Optional[sqlite3.Connection]:
@@ -66,12 +139,17 @@ def get_actions_counts(repo: str = "") -> Dict[str, int]:
 
 
 def _status_icon(status: str) -> str:
-    if status == "dispatched":
+    if status in ("success",):
         return (
-            '<svg class="ga-ico ga-ok" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-label="Dispatched">'
+            '<svg class="ga-ico ga-ok" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-label="Completed">'
             '<path d="M8 16A8 8 0 1 1 8 0a8 8 0 0 1 0 16Zm3.78-9.72a.751.751 0 0 0-.018-1.042.751.751 0 0 0-1.042-.018L6.75 9.19 5.28 7.72a.751.751 0 0 0-1.042.018.751.751 0 0 0-.018 1.042l2 2a.75.75 0 0 0 1.06 0Z"/></svg>'
         )
-    if status == "pending":
+    if status in ("running", "dispatched"):
+        return (
+            '<svg class="ga-ico ga-running ga-spin" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-label="In progress">'
+            '<circle cx="8" cy="8" r="6" stroke-opacity="0.28"/><path d="M8 2a6 6 0 0 1 6 6" stroke-linecap="round"/></svg>'
+        )
+    if status in ("pending", "queued"):
         return (
             '<svg class="ga-ico ga-pending" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-label="Queued">'
             '<path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm7-3.25v2.992l2.028.812a.75.75 0 0 1-.557 1.392l-2.5-1A.751.751 0 0 1 7 8.25v-3.5a.75.75 0 0 1 1.5 0Z"/></svg>'
@@ -158,6 +236,7 @@ def render_actions_page(
     global_counts = get_actions_counts()
     repo_c = _repo_counts()
     runs = _query_runs(repo=repo_filter, status=status_filter, q=q, limit=120)
+    pc_map = _fetch_paperclip_statuses()
     timer_on = _timer_active()
 
     denom = max(counts["dispatched"] + counts["error"], 1)
@@ -215,6 +294,7 @@ def render_actions_page(
         row_parts = []
         for r in runs:
             st = str(r["status"])
+            vis, vis_lbl = _effective_state(r, pc_map)
             rid = int(r["id"])
             rp = html.escape(r["repo"])
             sha = html.escape(r["short_sha"])
@@ -232,7 +312,7 @@ def render_actions_page(
                 extra_note = f' · dispatched {html.escape(r["dispatched_at"][11:19])}Z'
             row_parts.append(f"""
             <div class="ga-row">
-              <div class="ga-row-ico">{_status_icon(st)}</div>
+              <div class="ga-row-ico">{_status_icon(vis)}</div>
               <div class="ga-row-main">
                 <a class="ga-row-title" href="/actions/{rid}">{subj}</a>
                 <div class="ga-row-meta">
@@ -250,7 +330,7 @@ def render_actions_page(
               <div class="ga-row-right">
                 <span class="ga-agent-pill" title="Assigned Paperclip agent">{agent}</span>
                 {ident_html}
-                <span class="ga-status-pill ga-st-{st}">{_status_label(st)}</span>
+                <span class="ga-status-pill ga-st-{vis}">{html.escape(vis_lbl)}</span>
               </div>
             </div>""")
         runs_html = "".join(row_parts)
@@ -360,19 +440,23 @@ def render_action_run_detail(run_id: int, user: Dict[str, str], flash_msg: str =
         )
 
     st = str(row["status"])
+    pc_map = _fetch_paperclip_statuses()
+    vis, vis_lbl = _effective_state(row, pc_map)
+    pc_status = (pc_map.get(str(row.get("paperclip_issue_id") or "")) or {}).get("status", "")
     rp = html.escape(row["repo"])
     sha = html.escape(row["short_sha"])
     files = json.loads(row.get("changed_files") or "[]")
     ident_html = _paperclip_link(row.get("paperclip_identifier") or "", row.get("paperclip_issue_id") or "")
 
-    # 4-stage pipeline step states
+    # 4-stage pipeline step states (live synced with Paperclip!)
     s1 = "done"
     s2 = "skip" if (st == "skipped") else ("pending" if st == "pending" else "done")
     s3 = "skip" if st == "skipped" else ("pending" if st == "pending" else ("err" if st == "error" and not row.get("target_agent") else "done"))
-    s4 = "done" if st == "dispatched" else ("err" if st == "error" else ("skip" if st == "skipped" else "pending"))
+    s4 = "done" if vis == "success" else ("running" if vis == "running" else ("err" if vis == "error" else ("skip" if vis == "skipped" else "pending")))
 
     def step_card(num: str, name: str, sub: str, state: str) -> str:
-        icon = {"done": _status_icon("dispatched"), "err": _status_icon("error"), "skip": _status_icon("skipped")}.get(state, _status_icon("pending"))
+        icon_key = {"done": "success", "running": "running", "err": "error", "skip": "skipped"}.get(state, "pending")
+        icon = _status_icon(icon_key)
         return f"""
         <div class="ga-step ga-step-{state}">
           <div class="ga-step-ico">{icon}</div>
@@ -452,11 +536,11 @@ def render_action_run_detail(run_id: int, user: Dict[str, str], flash_msg: str =
       <div class="ga-detail-head gh-box">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;">
           <div style="display:flex;gap:10px;align-items:flex-start;min-width:0;flex:1;">
-            <div style="margin-top:3px;">{_status_icon(st)}</div>
+            <div style="margin-top:3px;">{_status_icon(vis)}</div>
             <div style="min-width:0;">
               <h2 class="ga-h2" style="margin:0 0 4px;">{html.escape(row['subject'])}</h2>
               <div class="ga-row-meta">
-                <span class="ga-status-pill ga-st-{st}">{_status_label(st)}</span>
+                <span class="ga-status-pill ga-st-{vis}">{html.escape(vis_lbl)}</span>
                 <span class="mono">#{run_id}</span>
                 <span>·</span>
                 <a href="/repo/{rp}"><strong>{rp}</strong></a>
@@ -480,7 +564,7 @@ def render_action_run_detail(run_id: int, user: Dict[str, str], flash_msg: str =
         {step_card("1", "Git post-commit hook", f"{row['repo']} @ {row['short_sha']}", s1)}
         {step_card("2", "Filter & debounce", row.get("skip_reason") or f"{row.get('relevant_count',0)} relevant file(s)", s2)}
         {step_card("3", "Route to agent", row.get("target_agent") or "—", s3)}
-        {step_card("4", "Paperclip ticket", row.get("paperclip_identifier") or (row.get("error") or ("waiting" if st=="pending" else "—"))[:36], s4)}
+        {step_card("4", "Paperclip execution", f"{row.get('paperclip_identifier') or '—'} · {pc_status or vis_lbl}", s4)}
       </div>
 
       <div class="gh-box" style="margin-top:14px;">
