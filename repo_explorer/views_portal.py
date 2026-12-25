@@ -293,7 +293,7 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
         repos_json = html.escape(json.dumps([r["id"] for r in REPOS_REGISTRY]))
         body = f"""
         <main class="gh-container">
-          <section class="sg-hero" style="margin-bottom:4px;padding:10px 14px;">
+          <section class="sg-hero" style="margin-bottom:8px;padding:10px 14px;">
             <div class="sg-modes" style="margin-bottom:0;">
               {_mode_link("search", "Search")}
               {_mode_link("symbols", "Symbols")}
@@ -306,112 +306,140 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
             </div>
           </section>
 
-          <div id="sgc-root" class="ds-stage" data-repos="{repos_json}" data-initial-q="{html.escape(q_clean)}">
-            <div class="ds-hero">
-              <div class="ds-brand">
-                <span class="ds-brand-mark" aria-hidden="true">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                    <circle cx="12" cy="12" r="9" opacity="0.9"/>
-                    <circle cx="12" cy="12" r="5" opacity="0.7"/>
-                    <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>
-                  </svg>
-                </span>
-                <span>Deep Search</span>
+          <div id="ds-shell" class="ds-shell">
+            <aside class="ds-sidebar" aria-label="Chat history">
+              <div class="ds-sb-head">
+                <button id="ds-sb-new" type="button" class="ds-sb-new">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>
+                  <span>New chat</span>
+                </button>
+                <button id="ds-sb-toggle" type="button" class="ds-sb-toggle" title="Collapse sidebar">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg>
+                </button>
               </div>
-            </div>
-
-            <div class="ds-chat-top">
-              <div style="display:flex;align-items:center;gap:8px;font-size:13px;">
-                <span class="ds-brand-mark" style="width:18px;height:18px;">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
-                </span>
-                <strong>Deep Search</strong>
-                <span style="color:var(--gh-fg-muted);font-size:12px;">Sourcegraph + Graphify</span>
+              <div id="ds-sb-list" class="ds-sb-list">
+                <div class="ds-sb-empty">Loading chats…</div>
               </div>
-              <button id="sgc-clear" type="button" class="gh-btn gh-btn-sm">New conversation <span class="ds-kbd" style="margin-left:4px;">Ctrl+.</span></button>
-            </div>
+            </aside>
 
-            <div id="sgc-messages" class="ds-messages"></div>
+            <div id="sgc-root" class="ds-stage" data-repos="{repos_json}" data-initial-q="{html.escape(q_clean)}">
+              <div class="ds-hero-bar">
+                <button id="ds-sb-open-btn" type="button" class="ds-sb-open-btn" title="Show chat history">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+                  <span>History</span>
+                </button>
+              </div>
 
-            <div class="ds-composer">
-              <div id="sgc-ctx-row" class="ds-ctx-row"></div>
-              <textarea id="sgc-input" class="ds-textarea" placeholder="Ask, plan or search your codebases. Use @ to specify files and repositories…"></textarea>
-              <div class="ds-toolbar">
-                <div class="ds-tool-left">
-                  <button id="sgc-at-btn" type="button" class="ds-tool-btn" title="Pin repository context">@</button>
-                  <button id="sgc-prompt-btn" type="button" class="ds-tool-btn" title="Prompt templates">Prompts</button>
-                  <span style="color:var(--gh-border);margin:0 2px;">|</span>
-                  <select id="sgc-model" class="ds-model-sel" title="AI model tier">
-                    <option value="firm/auto" selected>&#10035; Firm Auto</option>
-                    <option value="firm/fast">&#9889; Firm Fast</option>
-                    <option value="firm/coding">&lt;/&gt; Firm Coding</option>
-                    <option value="firm/reasoning">&#129504; Firm Reasoning</option>
-                  </select>
+              <div class="ds-hero">
+                <div class="ds-brand">
+                  <span class="ds-brand-mark" aria-hidden="true">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                      <circle cx="12" cy="12" r="9" opacity="0.9"/>
+                      <circle cx="12" cy="12" r="5" opacity="0.7"/>
+                      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>
+                    </svg>
+                  </span>
+                  <span>Deep Search</span>
                 </div>
-                <div class="ds-split-wrap">
-                  <button id="sgc-send" type="button" class="ds-send-main" title="Run as chat (Enter)">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
+              </div>
+
+              <div class="ds-chat-top">
+                <div style="display:flex;align-items:center;gap:8px;font-size:13px;min-width:0;">
+                  <button id="ds-sb-open-btn2" type="button" class="ds-sb-open-btn" title="Show chat history">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+                    <span>History</span>
                   </button>
-                  <button id="sgc-send-chev" type="button" class="ds-send-chev" title="More run options">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M6 9l6 6 6-6"/></svg>
-                  </button>
-                  <div id="sgc-run-menu" class="ds-popover ds-popover-menu">
-                    <button id="sgc-opt-chat" type="button" class="ds-pop-item">
-                      <span class="ds-pop-l">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                        <span>Run as chat</span>
-                      </span>
-                      <span class="ds-kbd">&#8629;</span>
+                  <span class="ds-brand-mark" style="width:18px;height:18px;flex-shrink:0;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
+                  </span>
+                  <strong style="flex-shrink:0;">Deep Search</strong>
+                  <span id="ds-chat-title" class="ds-chat-title-txt"></span>
+                </div>
+                <button id="sgc-clear" type="button" class="gh-btn gh-btn-sm" style="flex-shrink:0;">New chat <span class="ds-kbd" style="margin-left:4px;">Ctrl+.</span></button>
+              </div>
+
+              <div id="sgc-messages" class="ds-messages"></div>
+
+              <div class="ds-composer">
+                <div id="sgc-ctx-row" class="ds-ctx-row"></div>
+                <textarea id="sgc-input" class="ds-textarea" placeholder="Ask, plan or search your codebases. Use @ to specify files and repositories…"></textarea>
+                <div class="ds-toolbar">
+                  <div class="ds-tool-left">
+                    <button id="sgc-at-btn" type="button" class="ds-tool-btn" title="Pin repository context">@</button>
+                    <button id="sgc-prompt-btn" type="button" class="ds-tool-btn" title="Prompt templates">Prompts</button>
+                    <span style="color:var(--gh-border);margin:0 2px;">|</span>
+                    <select id="sgc-model" class="ds-model-sel" title="AI model tier">
+                      <option value="firm/auto" selected>&#10035; Firm Auto</option>
+                      <option value="firm/fast">&#9889; Firm Fast</option>
+                      <option value="firm/coding">&lt;/&gt; Firm Coding</option>
+                      <option value="firm/reasoning">&#129504; Firm Reasoning</option>
+                    </select>
+                  </div>
+                  <div class="ds-split-wrap">
+                    <button id="sgc-send" type="button" class="ds-send-main" title="Run as chat (Enter)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
                     </button>
-                    <button id="sgc-opt-search" type="button" class="ds-pop-item">
-                      <span class="ds-pop-l">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-                        <span>Run as search</span>
-                        <span class="ds-pop-beta">Beta</span>
-                      </span>
-                      <span class="ds-kbd">Alt+&#8629;</span>
+                    <button id="sgc-send-chev" type="button" class="ds-send-chev" title="More run options">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M6 9l6 6 6-6"/></svg>
                     </button>
+                    <div id="sgc-run-menu" class="ds-popover ds-popover-menu">
+                      <button id="sgc-opt-chat" type="button" class="ds-pop-item">
+                        <span class="ds-pop-l">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                          <span>Run as chat</span>
+                        </span>
+                        <span class="ds-kbd">&#8629;</span>
+                      </button>
+                      <button id="sgc-opt-search" type="button" class="ds-pop-item">
+                        <span class="ds-pop-l">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                          <span>Run as search</span>
+                          <span class="ds-pop-beta">Beta</span>
+                        </span>
+                        <span class="ds-kbd">Alt+&#8629;</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
+                <div id="sgc-at-pop" class="ds-popover ds-popover-left"></div>
+                <div id="sgc-prompt-pop" class="ds-popover ds-popover-left">
+                  <button type="button" class="ds-pop-item" data-q="Trace where AI Gateway gets caller avatar URLs and every repo using /api/avatar">Trace /api/avatar cross-repo</button>
+                  <button type="button" class="ds-pop-item" data-q="What is the shortest path from ai-gateway to myai and what is the blast radius if ai-gateway changes?">Blast radius for ai-gateway</button>
+                  <button type="button" class="ds-pop-item" data-q="How does SSO auth work end to end between authelia-sso-portal and browser-gateway?">Explain SSO auth flow</button>
+                  <button type="button" class="ds-pop-item" data-q="What are the top architectural hub functions (god nodes) across all firm repos?">Top god nodes &amp; hubs</button>
+                </div>
               </div>
-              <div id="sgc-at-pop" class="ds-popover ds-popover-left"></div>
-              <div id="sgc-prompt-pop" class="ds-popover ds-popover-left">
-                <button type="button" class="ds-pop-item" data-q="Trace where AI Gateway gets caller avatar URLs and every repo using /api/avatar">Trace /api/avatar cross-repo</button>
-                <button type="button" class="ds-pop-item" data-q="What is the shortest path from ai-gateway to myai and what is the blast radius if ai-gateway changes?">Blast radius for ai-gateway</button>
-                <button type="button" class="ds-pop-item" data-q="How does SSO auth work end to end between authelia-sso-portal and browser-gateway?">Explain SSO auth flow</button>
-                <button type="button" class="ds-pop-item" data-q="What are the top architectural hub functions (god nodes) across all firm repos?">Top god nodes &amp; hubs</button>
+
+              <div class="ds-cards">
+                <button type="button" class="ds-card" data-q="Document the architecture and main modules of @repo-explorer">
+                  <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span>
+                  <div><div class="ds-card-title">Document Code</div><div class="ds-card-sub">Map architecture &amp; entrypoints in a repo</div></div>
+                </button>
+                <button type="button" class="ds-card" data-q="Where does @ai-gateway get caller avatar URLs and which other repos reference /api/avatar?">
+                  <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"/></svg></span>
+                  <div><div class="ds-card-title">Trace Cross-Repo Flow</div><div class="ds-card-sub">Follow endpoints, callers &amp; dependencies</div></div>
+                </button>
+                <button type="button" class="ds-card" data-q="What is the shortest path from ai-gateway to myai, and which god nodes connect the firm codebase?">
+                  <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg></span>
+                  <div><div class="ds-card-title">Blast Radius &amp; Hubs</div><div class="ds-card-sub">Shortest paths &amp; Graphify god nodes</div></div>
+                </button>
+                <button type="button" class="ds-card" data-q="Find any repeated helper patterns or potential code smells across @myai and @repo-explorer">
+                  <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg></span>
+                  <div><div class="ds-card-title">Find Code Smells</div><div class="ds-card-sub">Review &amp; analyze cross-repo patterns</div></div>
+                </button>
               </div>
-            </div>
 
-            <div class="ds-cards">
-              <button type="button" class="ds-card" data-q="Document the architecture and main modules of @repo-explorer">
-                <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span>
-                <div><div class="ds-card-title">Document Code</div><div class="ds-card-sub">Map architecture &amp; entrypoints in a repo</div></div>
-              </button>
-              <button type="button" class="ds-card" data-q="Where does @ai-gateway get caller avatar URLs and which other repos reference /api/avatar?">
-                <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"/></svg></span>
-                <div><div class="ds-card-title">Trace Cross-Repo Flow</div><div class="ds-card-sub">Follow endpoints, callers &amp; dependencies</div></div>
-              </button>
-              <button type="button" class="ds-card" data-q="What is the shortest path from ai-gateway to myai, and which god nodes connect the firm codebase?">
-                <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg></span>
-                <div><div class="ds-card-title">Blast Radius &amp; Hubs</div><div class="ds-card-sub">Shortest paths &amp; Graphify god nodes</div></div>
-              </button>
-              <button type="button" class="ds-card" data-q="Find any repeated helper patterns or potential code smells across @myai and @repo-explorer">
-                <span class="ds-card-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg></span>
-                <div><div class="ds-card-title">Find Code Smells</div><div class="ds-card-sub">Review &amp; analyze cross-repo patterns</div></div>
-              </button>
-            </div>
+              <div class="ds-quick-row">
+                <button type="button" class="ds-quick-pill" data-q="How does SSO auth validate requests across authelia-sso-portal and browser-gateway?">Explore SSO validation</button>
+                <button type="button" class="ds-quick-pill" data-q="Where are /api/intel endpoints defined and called?">Discover code intel routes</button>
+                <button type="button" class="ds-quick-pill" data-q="How does AI Gateway failover across free providers in @ai-gateway?">Analyze AI failover</button>
+              </div>
 
-            <div class="ds-quick-row">
-              <button type="button" class="ds-quick-pill" data-q="How does SSO auth validate requests across authelia-sso-portal and browser-gateway?">Explore SSO validation</button>
-              <button type="button" class="ds-quick-pill" data-q="Where are /api/intel endpoints defined and called?">Discover code intel routes</button>
-              <button type="button" class="ds-quick-pill" data-q="How does AI Gateway failover across free providers in @ai-gateway?">Analyze AI failover</button>
-            </div>
-
-            <div class="ds-hints">
-              <div class="ds-hint-row"><span class="ds-kbd">@</span> <span>to mention repositories</span></div>
-              <div class="ds-hint-row"><span>Run as search</span> <span class="ds-kbd">Alt</span> + <span class="ds-kbd">&#8629;</span></div>
-              <div class="ds-hint-row"><span>New conversation</span> <span class="ds-kbd">Ctrl</span> + <span class="ds-kbd">.</span></div>
+              <div class="ds-hints">
+                <div class="ds-hint-row"><span class="ds-kbd">@</span> <span>to mention repositories</span></div>
+                <div class="ds-hint-row"><span>Run as search</span> <span class="ds-kbd">Alt</span> + <span class="ds-kbd">&#8629;</span></div>
+                <div class="ds-hint-row"><span>New conversation</span> <span class="ds-kbd">Ctrl</span> + <span class="ds-kbd">.</span></div>
+              </div>
             </div>
           </div>
         </main>"""

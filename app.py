@@ -111,6 +111,20 @@ class RepoHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send(502, json.dumps({"error": f"Graphify backend error: {exc}"}).encode(), "application/json")
 
+        if path == "/api/intel/chats":
+            from repo_explorer import sg_chat_store
+            uid = user.get("user") or "rohan"
+            return self._send(200, json.dumps({"ok": True, "chats": sg_chat_store.list_chats(uid)}, default=str).encode(), "application/json")
+
+        if path.startswith("/api/intel/chats/"):
+            from repo_explorer import sg_chat_store
+            cid = path[len("/api/intel/chats/"):].strip("/")
+            uid = user.get("user") or "rohan"
+            ch = sg_chat_store.get_chat(cid, uid)
+            if not ch:
+                return self._send(404, json.dumps({"ok": False, "error": "Chat not found"}).encode(), "application/json")
+            return self._send(200, json.dumps(ch, default=str).encode(), "application/json")
+
         if path.startswith("/api/intel/"):
             from repo_explorer.code_intel import ENGINE
             sub = path[len("/api/intel/"):].strip("/")
@@ -318,6 +332,35 @@ class RepoHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send(502, json.dumps({"error": str(exc)}).encode(), "application/json")
 
+        if path == "/api/intel/chat/stream":
+            user = self._current_user()
+            clen = int(self.headers.get("Content-Length") or 0)
+            try:
+                body_j = json.loads((self.rfile.read(clen) if clen > 0 else b"{}").decode("utf-8"))
+            except Exception:
+                return self._send(400, json.dumps({"ok": False, "error": "Invalid JSON"}).encode(), "application/json")
+            from repo_explorer.sg_chat import stream_sg_chat
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                for chunk in stream_sg_chat(body_j, user):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:
+                try:
+                    err_ev = f"event: error\ndata: {json.dumps({'ok': False, 'error': str(exc)})}\n\n".encode("utf-8")
+                    self.wfile.write(err_ev)
+                    self.wfile.flush()
+                except Exception:
+                    pass
+            return
+
         if path == "/api/intel/chat":
             user = self._current_user()
             clen = int(self.headers.get("Content-Length") or 0)
@@ -361,6 +404,34 @@ class RepoHandler(BaseHTTPRequestHandler):
         self.send_header("Location", loc)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+
+    def do_DELETE(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(parsed.path)
+        if path.startswith("/api/intel/chats/"):
+            from repo_explorer import sg_chat_store
+            user = self._current_user()
+            cid = path[len("/api/intel/chats/"):].strip("/")
+            ok = sg_chat_store.delete_chat(cid, user.get("user") or "rohan")
+            return self._send(200 if ok else 404, json.dumps({"ok": ok}).encode(), "application/json")
+        return self._send(404, json.dumps({"ok": False, "error": "Not found"}).encode(), "application/json")
+
+    def do_PATCH(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(parsed.path)
+        if path.startswith("/api/intel/chats/"):
+            from repo_explorer import sg_chat_store
+            user = self._current_user()
+            cid = path[len("/api/intel/chats/"):].strip("/")
+            clen = int(self.headers.get("Content-Length") or 0)
+            try:
+                body_j = json.loads((self.rfile.read(clen) if clen > 0 else b"{}").decode("utf-8"))
+            except Exception:
+                return self._send(400, json.dumps({"ok": False, "error": "Invalid JSON"}).encode(), "application/json")
+            ok = sg_chat_store.rename_chat(cid, user.get("user") or "rohan", str(body_j.get("title") or ""))
+            return self._send(200 if ok else 404, json.dumps({"ok": ok}).encode(), "application/json")
+        return self._send(404, json.dumps({"ok": False, "error": "Not found"}).encode(), "application/json")
 
 
 def _warm_caches() -> None:

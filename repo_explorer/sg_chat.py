@@ -1,4 +1,11 @@
-"""Sourcegraph Deep Search / Cody-style agentic code chat backend for repo-explorer."""
+"""Sourcegraph Deep Search / Cody-style agentic code chat backend for repo-explorer.
+
+Supports:
+- Persistent SQLite chat storage with full tool inputs/outputs per user (sg_chat_store)
+- Real-time SSE streaming (tool_start, tool_end, status, meta, answer, error)
+- Automatic healthy-tier fallback chain when a requested model/pool hits quota or 502
+- Non-streaming JSON compatibility for POST /api/intel/chat
+"""
 from __future__ import annotations
 
 import json
@@ -10,10 +17,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, Generator, List, Optional, Set, Tuple
 
 from .code_intel import ENGINE, is_secret_or_binary
 from .config import REPO_MAP
+from . import sg_chat_store as store
 
 AI_GATEWAY_URL = os.getenv("AI_GATEWAY_URL", "http://100.100.224.19:4000").rstrip("/")
 GRAPHIFY_URL = os.getenv("FIRM_GRAPHIFY_URL", "http://127.0.0.1:17179").rstrip("/")
@@ -179,7 +187,17 @@ def _resolve_gw_key(user_id: str) -> str:
         return _GW_CACHE["by_owner"].get((user_id or "").lower().strip()) or _GW_CACHE["shared"]
 
 
-def _gw_chat(user_id: str, payload: Dict[str, Any], timeout: int = 40) -> Dict[str, Any]:
+def _model_candidates(requested: str) -> List[str]:
+    req = (requested or "firm/auto").strip() or "firm/auto"
+    base_fallbacks = ["firm/fast", "firm/coding", "firm/reasoning", "firm/auto"]
+    out = [req]
+    for m in base_fallbacks:
+        if m not in out:
+            out.append(m)
+    return out
+
+
+def _gw_chat_once(user_id: str, payload: Dict[str, Any], timeout: int = 35) -> Dict[str, Any]:
     tok = _resolve_gw_key(user_id)
     if not tok:
         raise RuntimeError("No enabled AI Gateway key available")
@@ -193,21 +211,39 @@ def _gw_chat(user_id: str, payload: Dict[str, Any], timeout: int = 40) -> Dict[s
         },
         method="POST",
     )
-    last_err: Exception | None = None
-    for attempt in range(2):
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as he:
+        body = he.read().decode("utf-8", errors="ignore")[:320]
+        raise RuntimeError(f"AI Gateway HTTP {he.code}: {body}")
+
+
+def _gw_chat_with_fallback(
+    user_id: str,
+    model: str,
+    payload: Dict[str, Any],
+    timeout: int = 35,
+    on_status: Optional[Callable[[str], None]] = None,
+) -> Tuple[Dict[str, Any], str]:
+    cands = _model_candidates(model)
+    errors: List[str] = []
+    for idx, cand in enumerate(cands):
+        p = dict(payload)
+        p["model"] = cand
+        if idx > 0 and on_status:
+            on_status(f"Primary pool failed — falling back to {cand}…")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as he:
-            body = he.read().decode("utf-8", errors="ignore")[:240]
-            last_err = RuntimeError(f"AI Gateway HTTP {he.code}: {body}")
-            if 400 <= he.code < 500:
-                raise last_err
+            resp = _gw_chat_once(user_id, p, timeout=timeout)
+            return resp, cand
         except Exception as exc:
-            last_err = exc
-        if attempt == 0:
-            time.sleep(0.6)
-    raise last_err or RuntimeError("AI Gateway unavailable")
+            err_s = str(exc)
+            errors.append(f"{cand}: {err_s[:140]}")
+            # Don't bail early on 4xx quota/rate errors; try next tier!
+            if "HTTP 401" in err_s or "HTTP 403" in err_s:
+                raise
+            time.sleep(0.25)
+    raise RuntimeError("All AI Gateway tiers failed — " + " | ".join(errors[-3:]))
 
 
 def _gf_get(path: str, params: Dict[str, Any] | None = None) -> Dict[str, Any]:
@@ -238,11 +274,73 @@ def _read_slice(repo_id: str, rel_path: str, start: int, end: int) -> Dict[str, 
     return {"repo_id": repo_id, "path": clean, "start_line": s, "end_line": e, "total_lines": len(lines), "content": numbered[:7000]}
 
 
+def _tool_summary(name: str, args: Dict[str, Any]) -> str:
+    if name == "code_search":
+        return str(args.get("query") or "")
+    if name == "find_symbols":
+        r = args.get("repo")
+        return (f"@{r} " if r else "") + str(args.get("query") or "")
+    if name == "find_references":
+        r = args.get("repo")
+        return (f"@{r} " if r else "") + str(args.get("symbol") or "")
+    if name == "correlate_entity":
+        return str(args.get("target") or "")
+    if name == "read_file_slice":
+        return f"{args.get('repo_id','')}/{args.get('path','')}:{args.get('start_line',1)}-{args.get('end_line',120)}"
+    if name == "graphify_query":
+        return str(args.get("question") or "")
+    if name == "graphify_shortest_path":
+        return f"{args.get('source','')} -> {args.get('target','')}"
+    if name == "graphify_affected":
+        return f"{args.get('target','')} (depth {args.get('depth',2)})"
+    if name == "graphify_god_nodes":
+        return f"top {args.get('limit',15)} hubs"
+    if name == "graphify_communities":
+        cid = args.get("community_id")
+        return f"community {cid}" if cid else f"list (limit {args.get('limit',20)})"
+    return json.dumps(args or {}, default=str)[:80]
+
+
+def _result_brief(name: str, obj: Any) -> str:
+    if isinstance(obj, dict):
+        if obj.get("error"):
+            return f"error: {str(obj['error'])[:90]}"
+        if name == "code_search":
+            return f"{len(obj.get('matches') or [])} match(es), {len(obj.get('symbols') or [])} symbol(s)"
+        if name == "find_symbols":
+            return f"{len(obj.get('symbols') or [])} symbol(s)"
+        if name == "find_references":
+            return f"{len(obj.get('definitions') or [])} def(s), {len(obj.get('references') or [])} ref(s)"
+        if name == "correlate_entity":
+            return f"{len(obj.get('definitions') or [])} def(s), {len(obj.get('references') or [])} ref(s), {len(obj.get('coupled_repos') or [])} coupled"
+        if name == "read_file_slice":
+            return f"lines {obj.get('start_line')}-{obj.get('end_line')} of {obj.get('total_lines')}"
+        if name == "graphify_query":
+            return f"{len(obj.get('nodes') or [])} node(s), {len(obj.get('edges') or [])} edge(s)"
+        if name == "graphify_shortest_path":
+            hops = obj.get("hops")
+            return f"{hops} hop(s)" if hops is not None else f"{len(obj.get('path') or [])} node(s)"
+        if name == "graphify_affected":
+            return f"{obj.get('total_affected', len(obj.get('affected') or []))} affected node(s)"
+        if name == "graphify_god_nodes":
+            return f"{len(obj.get('god_nodes') or obj.get('nodes') or [])} hub(s)"
+        if name == "graphify_communities":
+            return f"{len(obj.get('communities') or obj.get('members') or [])} item(s)"
+    return "ok"
+
+
+def _compact_result(obj: Any, limit: int = 4200) -> str:
+    txt = json.dumps(obj, indent=2, default=str) if not isinstance(obj, str) else obj
+    if len(txt) > limit:
+        return txt[:limit] + f"\n... [truncated {len(txt) - limit} chars]"
+    return txt
+
+
 def _exec_tool(name: str, args: Dict[str, Any], citations: Dict[Tuple[str, str, int], Dict[str, Any]]) -> Any:
     def _cite(rid: str, path: str, line: int = 1) -> None:
         if rid and path and rid in REPO_MAP and "/" not in rid:
             key = (rid, path, int(line or 1))
-            if len(citations) < 20 and key not in citations:
+            if len(citations) < 25 and key not in citations:
                 citations[key] = {"repo_id": rid, "path": path, "line": int(line or 1)}
 
     if name == "code_search":
@@ -287,14 +385,48 @@ def _exec_tool(name: str, args: Dict[str, Any], citations: Dict[Tuple[str, str, 
     return {"error": f"Unknown tool: {name}"}
 
 
-def run_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+def _sse_event(ev: str, data: Dict[str, Any]) -> bytes:
+    return f"event: {ev}\ndata: {json.dumps(data, default=str)}\n\n".encode("utf-8")
+
+
+def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[bytes, None, None]:
     question = str(payload.get("message") or "").strip()
     if not question:
-        return 400, {"ok": False, "error": "Message is required"}
+        yield _sse_event("error", {"ok": False, "error": "Message is required"})
+        return
+
     model = str(payload.get("model") or "firm/auto").strip() or "firm/auto"
     pinned = [r for r in (payload.get("repos") or []) if r in REPO_MAP]
-    history = payload.get("history") or []
     user_id = user.get("user") or "rohan"
+    chat_id = str(payload.get("chat_id") or "").strip()
+
+    # Load or create persistent chat
+    chat_obj = store.get_chat(chat_id, user_id) if chat_id else None
+    if not chat_obj:
+        chat_obj = store.create_chat(user_id, question, model=model, pinned_repos=pinned)
+        chat_id = chat_obj["id"]
+
+    # Build conversation history from DB (authoritative) or request fallback
+    history: List[Dict[str, str]] = []
+    if chat_obj.get("messages"):
+        for m in chat_obj["messages"][-12:]:
+            if m.get("role") in ("user", "assistant") and m.get("content"):
+                history.append({"role": m["role"], "content": str(m["content"])[:4000]})
+    else:
+        for h in (payload.get("history") or [])[-12:]:
+            if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
+                history.append({"role": h["role"], "content": str(h["content"])[:4000]})
+
+    # Persist user turn right away so even interrupted runs are saved
+    user_msg = store.append_message(
+        chat_id, "user", question, model=model, repos=pinned, pinned_repos=pinned
+    )
+    yield _sse_event("meta", {
+        "chat_id": chat_id,
+        "title": chat_obj["title"],
+        "user_msg_id": user_msg["id"],
+        "model": model,
+    })
 
     scope_hint = (
         f"Pinned context repos: {', '.join('@' + r for r in pinned)}. Prioritize these repos first, while still tracing cross-repo callers/dependencies when relevant."
@@ -306,7 +438,7 @@ def run_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Tuple[int, Dic
         "Sourcegraph code intelligence and the open-source Graphify (graphifyy) Tree-sitter AST knowledge graph.\n"
         f"{scope_hint}\n"
         "Instructions:\n"
-        "- Always verify facts using tools (`sg` code search/refs/correlate, `read_file_slice`, and `graphify_*`) — never guess file paths, symbols, or endpoints.\n"
+        "- Always verify facts using tools (`code_search`, `find_symbols`, `find_references`, `correlate_entity`, `read_file_slice`, and `graphify_*`) — never guess file paths, symbols, or endpoints.\n"
         "- Prefer `find_references`, `correlate_entity`, `graphify_shortest_path`, `graphify_affected`, and `graphify_god_nodes` for cross-repo questions.\n"
         "- Read the exact line slice with `read_file_slice` before explaining function internals.\n"
         "- Cite exact `repo_id/path:line` references in your Markdown answer.\n"
@@ -314,9 +446,7 @@ def run_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Tuple[int, Dic
     )
 
     msgs: List[Dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
-    for h in history[-12:]:
-        if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
-            msgs.append({"role": h["role"], "content": str(h["content"])[:4000]})
+    msgs.extend(history)
     msgs.append({"role": "user", "content": question})
 
     t0 = time.perf_counter()
@@ -326,39 +456,86 @@ def run_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Tuple[int, Dic
     tok_in = tok_out = 0
     tool_ms = 0.0
     actual_model = model
+    active_tier = model
     final_answer = ""
-    wall_max = 180.0
+    wall_max = 220.0
+    status_msgs: List[str] = []
+
+    def _push_status(txt: str) -> None:
+        status_msgs.append(txt)
 
     for step in range(100):
         if (time.perf_counter() - t0) > wall_max:
+            yield _sse_event("status", {"text": "Time budget reached — synthesizing final answer…"})
             break
+        yield _sse_event("status", {"text": f"Reasoning with {active_tier}…" if step == 0 else f"Analyzing tool output ({len(trace)} tool{'s' if len(trace) != 1 else ''} used)…"})
+        status_msgs.clear()
         try:
-            resp = _gw_chat(user_id, {
-                "model": model,
-                "messages": msgs,
-                "tools": TOOLS,
-                "tool_choice": "auto",
-                "temperature": 0.15,
-                "max_tokens": 1800,
-            }, timeout=45)
+            resp, used_tier = _gw_chat_with_fallback(
+                user_id,
+                active_tier,
+                {
+                    "messages": msgs,
+                    "tools": TOOLS,
+                    "tool_choice": "auto",
+                    "temperature": 0.15,
+                    "max_tokens": 1800,
+                },
+                timeout=35,
+                on_status=_push_status,
+            )
+            active_tier = used_tier
+            for sm in status_msgs:
+                yield _sse_event("status", {"text": sm})
         except Exception as exc:
+            err_msg = str(exc)
             if trace:
-                # Synthesize from collected evidence
+                yield _sse_event("status", {"text": "Model error — synthesizing answer from collected tool evidence…"})
                 try:
-                    sresp = _gw_chat(user_id, {
-                        "model": "firm/fast",
-                        "messages": msgs + [{"role": "user", "content": "Using ONLY the tool results above, answer the user's question concisely with exact repo/path:line citations. Do not call tools."}],
-                        "temperature": 0.15,
-                        "max_tokens": 1400,
-                    }, timeout=30)
+                    sresp, used_tier = _gw_chat_with_fallback(
+                        user_id,
+                        "firm/fast",
+                        {
+                            "messages": msgs + [{"role": "user", "content": "Using ONLY the tool results above, answer the user's question concisely with exact repo/path:line citations. Do not call tools."}],
+                            "temperature": 0.15,
+                            "max_tokens": 1400,
+                        },
+                        timeout=30,
+                    )
                     final_answer = ((sresp.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
                     u = sresp.get("usage") or {}
                     tok_in += int(u.get("prompt_tokens") or 0)
                     tok_out += int(u.get("completion_tokens") or 0)
+                    xgw_s = sresp.get("x_firm_gateway") or {}
+                    if xgw_s.get("model"):
+                        actual_model = xgw_s["model"]
+                    else:
+                        actual_model = used_tier
                 except Exception:
-                    return 502, {"ok": False, "error": str(exc), "trace": trace, "citations": list(citations.values())}
+                    total_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                    am = store.append_message(
+                        chat_id, "assistant", "", model=actual_model, trace=trace,
+                        citations=list(citations.values()), tokens_in=tok_in, tokens_out=tok_out,
+                        tool_ms=round(tool_ms, 1), total_ms=total_ms, error=err_msg,
+                    )
+                    yield _sse_event("error", {
+                        "ok": False, "chat_id": chat_id, "assistant_msg_id": am["id"],
+                        "error": err_msg, "trace": trace, "citations": list(citations.values()),
+                        "tool_ms": round(tool_ms, 1), "total_ms": total_ms,
+                    })
+                    return
                 break
-            return 502, {"ok": False, "error": str(exc)}
+            total_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            am = store.append_message(
+                chat_id, "assistant", "", model=actual_model, trace=trace,
+                citations=list(citations.values()), total_ms=total_ms, error=err_msg,
+            )
+            yield _sse_event("error", {
+                "ok": False, "chat_id": chat_id, "assistant_msg_id": am["id"],
+                "error": err_msg, "trace": trace, "citations": list(citations.values()),
+                "total_ms": total_ms,
+            })
+            return
 
         u = resp.get("usage") or {}
         tok_in += int(u.get("prompt_tokens") or 0)
@@ -383,33 +560,96 @@ def run_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Tuple[int, Dic
                 args = json.loads(raw_a) if isinstance(raw_a, str) else (raw_a or {})
             except Exception:
                 args = {}
+            summary = _tool_summary(fn, args)
+            idx = len(trace)
+            yield _sse_event("tool_start", {
+                "index": idx, "tool": fn, "args": args, "summary": summary,
+            })
             sig = f"{fn}:{json.dumps(args, sort_keys=True)}"
             if sig in seen_calls:
                 res_txt = json.dumps({"note": "Duplicate call skipped — reuse previous result."})
-                trace.append({"tool": fn, "args": args, "ms": 0.0})
+                entry = {
+                    "index": idx, "tool": fn, "args": args, "summary": summary,
+                    "status": "cached", "brief": "duplicate skipped", "result": "Duplicate call skipped — reused previous result.",
+                    "error": "", "ms": 0.0,
+                }
             else:
                 seen_calls.add(sig)
                 tt0 = time.perf_counter()
+                err_s = ""
+                status_s = "ok"
+                brief_s = "ok"
+                res_preview = ""
                 try:
                     ro = _exec_tool(fn, args, citations)
                     res_txt = json.dumps(ro, default=str)
                     if len(res_txt) > 8500:
                         res_txt = res_txt[:8500] + "...[truncated]"
+                    if isinstance(ro, dict) and ro.get("error"):
+                        status_s = "error"
+                        err_s = str(ro.get("error"))[:240]
+                    brief_s = _result_brief(fn, ro)
+                    res_preview = _compact_result(ro, limit=4200)
                 except Exception as exc:
-                    res_txt = json.dumps({"error": str(exc)[:180]})
+                    status_s = "error"
+                    err_s = str(exc)[:240]
+                    brief_s = f"error: {err_s[:80]}"
+                    res_txt = json.dumps({"error": err_s})
+                    res_preview = res_txt
                 dt = round((time.perf_counter() - tt0) * 1000.0, 1)
                 tool_ms += dt
-                trace.append({"tool": fn, "args": args, "ms": dt})
+                entry = {
+                    "index": idx, "tool": fn, "args": args, "summary": summary,
+                    "status": status_s, "brief": brief_s, "result": res_preview,
+                    "error": err_s, "ms": dt,
+                }
+            trace.append(entry)
+            yield _sse_event("tool_end", {**entry, "citations": list(citations.values())})
             msgs.append({"role": "tool", "tool_call_id": tc.get("id") or f"tc-{step}-{fn}", "name": fn, "content": res_txt})
 
-    return 200, {
+    total_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    cites_list = list(citations.values())
+    ans = final_answer or "No response generated."
+    am = store.append_message(
+        chat_id, "assistant", ans, model=actual_model, trace=trace,
+        citations=cites_list, tokens_in=tok_in, tokens_out=tok_out,
+        tool_ms=round(tool_ms, 1), total_ms=total_ms,
+    )
+    yield _sse_event("answer", {
         "ok": True,
-        "answer": final_answer or "No response generated.",
+        "chat_id": chat_id,
+        "title": chat_obj["title"],
+        "assistant_msg_id": am["id"],
+        "answer": ans,
         "model": actual_model,
+        "requested_model": model,
+        "fallback_used": active_tier != model,
         "trace": trace,
-        "citations": list(citations.values()),
+        "citations": cites_list,
         "tokens_in": tok_in,
         "tokens_out": tok_out,
         "tool_ms": round(tool_ms, 1),
-        "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-    }
+        "total_ms": total_ms,
+    })
+
+
+def run_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    """Non-streaming compatibility wrapper for POST /api/intel/chat."""
+    last_data: Dict[str, Any] = {"ok": False, "error": "No result produced"}
+    for raw in stream_sg_chat(payload, user):
+        txt = raw.decode("utf-8", errors="ignore")
+        ev = ""
+        data_line = ""
+        for ln in txt.splitlines():
+            if ln.startswith("event: "):
+                ev = ln[7:].strip()
+            elif ln.startswith("data: "):
+                data_line = ln[6:]
+        if ev in ("answer", "error") and data_line:
+            try:
+                last_data = json.loads(data_line)
+            except Exception:
+                pass
+            if ev == "error":
+                return 200 if last_data.get("chat_id") else 502, last_data
+    return 200, last_data
