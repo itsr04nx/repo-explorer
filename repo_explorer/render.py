@@ -280,7 +280,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
 {body_html}
 </div>
 <script src="/static/editor.js?v=20261225_ed" defer></script>
-<script src="/static/sg_chat.js?v=20261225_ds5" defer></script>
+<script src="/static/sg_chat.js?v=20261225_ds6" defer></script>
 </body>
 </html>"""
     return html_doc.encode("utf-8")

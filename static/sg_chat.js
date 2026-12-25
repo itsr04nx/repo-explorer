@@ -579,6 +579,11 @@
           }).catch(function () {});
         }
       }
+      var retryBtn = e.target.closest('[data-retry-q]');
+      if (retryBtn) {
+        var rq = retryBtn.getAttribute('data-retry-q') || '';
+        if (rq && !busy) sendQuery(rq);
+      }
     });
 
     inputEl.addEventListener('input', function () {
@@ -716,7 +721,9 @@
       var fbTag = data.fallback_used ? '<span class="sgc-fallback-tag">auto-fallback from ' + esc(data.requested_model || 'firm/auto') + '</span>' : '';
       var bodyHtml = '';
       if (data.error && !rawAns) {
-        bodyHtml = '<div class="ds-err-box">' + esc(data.error) + '</div>';
+        bodyHtml = '<div class="ds-err-box">' + esc(data.error) +
+          (data.retry_text ? ' <button type="button" class="ds-copy-btn" style="margin-left:8px;border:1px solid rgba(248,81,73,0.4);color:inherit;" data-retry-q="' + esc(data.retry_text) + '">Retry</button>' : '') +
+          '</div>';
       } else {
         bodyHtml = '<div class="sgc-md">' + renderMd(rawAns || 'No response.', reposList, addRef) + '</div>';
       }
@@ -783,13 +790,13 @@
       if (!raw) return;
 
       var reposNow = pinnedRepos.slice();
-      var cleaned = raw.replace(/(?:^|\s)@([a-zA-Z0-9_-]+)/g, function (m, r) {
-        if (reposList.indexOf(r) !== -1) {
-          if (reposNow.indexOf(r) === -1) reposNow.push(r);
-          return '';
+      raw.replace(/(?:^|\s)@([a-zA-Z0-9_-]+)/g, function (m, r) {
+        if (reposList.indexOf(r) !== -1 && reposNow.indexOf(r) === -1) {
+          reposNow.push(r);
         }
         return m;
-      }).trim() || raw;
+      });
+      var cleaned = raw;
 
       busy = true;
       sendBtn.disabled = true;
@@ -891,6 +898,7 @@
                 tool_ms: data.tool_ms || 0,
                 total_ms: data.total_ms || 0,
                 model: selectedModel,
+                retry_text: raw,
               }, true);
               refreshHistory();
             }
@@ -900,10 +908,38 @@
             return reader.read().then(function (chunk) {
               if (chunk.done) {
                 if (!gotFinal) {
+                  // Recover from persisted DB if server finished right as socket closed
+                  if (currentChatId) {
+                    return fetch('/api/intel/chats/' + encodeURIComponent(currentChatId))
+                      .then(function (cr) { return cr.ok ? cr.json() : null; })
+                      .then(function (ch) {
+                        var lastM = ch && ch.messages && ch.messages[ch.messages.length - 1];
+                        if (lastM && lastM.role === 'assistant' && lastM.content) {
+                          renderAiResponse(holder, lastM, false);
+                          refreshHistory();
+                          return;
+                        }
+                        renderAiResponse(holder, {
+                          trace: liveTrace,
+                          citations: liveCites,
+                          error: 'Connection interrupted before the final answer finished (the service may have restarted).',
+                          retry_text: raw,
+                        }, liveTrace.length > 0);
+                      })
+                      .catch(function () {
+                        renderAiResponse(holder, {
+                          trace: liveTrace,
+                          citations: liveCites,
+                          error: 'Stream ended before final answer was received.',
+                          retry_text: raw,
+                        }, liveTrace.length > 0);
+                      });
+                  }
                   renderAiResponse(holder, {
                     trace: liveTrace,
                     citations: liveCites,
                     error: 'Stream ended before final answer was received.',
+                    retry_text: raw,
                   }, true);
                 }
                 return;
@@ -933,6 +969,7 @@
             trace: liveTrace,
             citations: liveCites,
             error: 'Request failed: ' + (err && err.message ? err.message : String(err)),
+            retry_text: raw,
           }, liveTrace.length > 0);
         })
         .finally(function () {

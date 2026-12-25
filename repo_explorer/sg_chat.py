@@ -28,6 +28,7 @@ GRAPHIFY_URL = os.getenv("FIRM_GRAPHIFY_URL", "http://127.0.0.1:17179").rstrip("
 
 _GW_LOCK = threading.Lock()
 _GW_CACHE: Dict[str, Any] = {"ts": 0.0, "by_owner": {}, "shared": ""}
+_TIER_HEALTH: Dict[str, float] = {}  # tier -> timestamp when it failed (skip temporarily for 5 min)
 
 TOOLS = [
     {
@@ -190,11 +191,15 @@ def _resolve_gw_key(user_id: str) -> str:
 def _model_candidates(requested: str) -> List[str]:
     req = (requested or "firm/auto").strip() or "firm/auto"
     base_fallbacks = ["firm/fast", "firm/coding", "firm/reasoning", "firm/auto"]
-    out = [req]
+    ordered = [req]
     for m in base_fallbacks:
-        if m not in out:
-            out.append(m)
-    return out
+        if m not in ordered:
+            ordered.append(m)
+    # Deprioritize tiers that recently failed with 502/429/timeout (5 min TTL) so new chats don't stall for 60s+
+    now = time.time()
+    healthy = [m for m in ordered if (now - _TIER_HEALTH.get(m, 0.0)) > 300.0]
+    cooling = [m for m in ordered if m not in healthy]
+    return healthy + cooling
 
 
 def _gw_chat_once(user_id: str, payload: Dict[str, Any], timeout: int = 35) -> Dict[str, Any]:
@@ -223,7 +228,7 @@ def _gw_chat_with_fallback(
     user_id: str,
     model: str,
     payload: Dict[str, Any],
-    timeout: int = 35,
+    timeout: int = 22,
     on_status: Optional[Callable[[str], None]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     cands = _model_candidates(model)
@@ -232,17 +237,20 @@ def _gw_chat_with_fallback(
         p = dict(payload)
         p["model"] = cand
         if idx > 0 and on_status:
-            on_status(f"Primary pool failed — falling back to {cand}…")
+            on_status(f"Switching to {cand}…")
+        elif cand != model and on_status:
+            on_status(f"{model} cooling down — using {cand}…")
         try:
             resp = _gw_chat_once(user_id, p, timeout=timeout)
+            _TIER_HEALTH.pop(cand, None)
             return resp, cand
         except Exception as exc:
             err_s = str(exc)
+            _TIER_HEALTH[cand] = time.time()
             errors.append(f"{cand}: {err_s[:140]}")
-            # Don't bail early on 4xx quota/rate errors; try next tier!
             if "HTTP 401" in err_s or "HTTP 403" in err_s:
                 raise
-            time.sleep(0.25)
+            time.sleep(0.15)
     raise RuntimeError("All AI Gateway tiers failed — " + " | ".join(errors[-3:]))
 
 
@@ -550,23 +558,45 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
             })
         yield _sse_event("status", {"text": f"Reasoning with {active_tier}…" if step == 0 else f"Analyzing tool output ({len(trace)} tool{'s' if len(trace) != 1 else ''} used)…"})
         status_msgs.clear()
+        # Run LLM call on a worker thread so we can emit SSE keepalive pings every 8s
+        _res_box: Dict[str, Any] = {}
+        def _do_llm() -> None:
+            try:
+                _res_box["resp"], _res_box["tier"] = _gw_chat_with_fallback(
+                    user_id,
+                    active_tier,
+                    {
+                        "messages": _prune_msgs(msgs, keep_recent_tools=8),
+                        "tools": TOOLS,
+                        "tool_choice": "auto",
+                        "temperature": 0.15,
+                        "max_tokens": 1800,
+                    },
+                    timeout=24,
+                    on_status=_push_status,
+                )
+            except Exception as _e:
+                _res_box["err"] = _e
+
+        _th = threading.Thread(target=_do_llm, daemon=True)
+        _th.start()
+        _sent_sm = 0
+        while _th.is_alive():
+            _th.join(timeout=2.0)
+            while _sent_sm < len(status_msgs):
+                yield _sse_event("status", {"text": status_msgs[_sent_sm]})
+                _sent_sm += 1
+            if _th.is_alive():
+                yield b": keepalive\n\n"
+        while _sent_sm < len(status_msgs):
+            yield _sse_event("status", {"text": status_msgs[_sent_sm]})
+            _sent_sm += 1
+
         try:
-            resp, used_tier = _gw_chat_with_fallback(
-                user_id,
-                active_tier,
-                {
-                    "messages": _prune_msgs(msgs, keep_recent_tools=8),
-                    "tools": TOOLS,
-                    "tool_choice": "auto",
-                    "temperature": 0.15,
-                    "max_tokens": 1800,
-                },
-                timeout=32,
-                on_status=_push_status,
-            )
+            if "err" in _res_box:
+                raise _res_box["err"]
+            resp, used_tier = _res_box["resp"], _res_box["tier"]
             active_tier = used_tier
-            for sm in status_msgs:
-                yield _sse_event("status", {"text": sm})
         except Exception as exc:
             err_msg = str(exc)
             if trace:
