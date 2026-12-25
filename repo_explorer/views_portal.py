@@ -7,6 +7,7 @@ import json
 import re
 import os
 import urllib.parse
+import urllib.request
 from typing import Any, Dict, List
 
 from .config import LANG_COLORS, REPOS_REGISTRY
@@ -289,7 +290,6 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
 
     content_html = ""
     if mode == "graphify":
-        import urllib.request
         def _gf(p: str) -> dict:
             try:
                 with urllib.request.urlopen("http://127.0.0.1:17179" + p, timeout=8) as r:

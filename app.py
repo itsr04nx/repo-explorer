@@ -9,6 +9,7 @@ import threading
 import mimetypes
 import os
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
@@ -93,7 +94,6 @@ class RepoHandler(BaseHTTPRequestHandler):
             return self._send(200, payload, "application/json")
 
         if path == "/search/graphify-html":
-            import urllib.request
             try:
                 with urllib.request.urlopen("http://127.0.0.1:17179/html", timeout=10) as r:
                     return self._send(200, r.read(), "text/html; charset=utf-8")
@@ -101,7 +101,6 @@ class RepoHandler(BaseHTTPRequestHandler):
                 return self._send(503, f"Graphify HTML unavailable: {exc}".encode(), "text/plain")
 
         if path.startswith("/api/intel/graphify/"):
-            import urllib.request
             sub_gf = path[len("/api/intel/graphify/"):].strip("/")
             qs_raw = parsed.query
             url_gf = f"http://127.0.0.1:17179/{sub_gf}" + (f"?{qs_raw}" if qs_raw else "")
@@ -278,7 +277,6 @@ class RepoHandler(BaseHTTPRequestHandler):
         target = "/actions"
 
         if path == "/api/intel/graphify/rebuild":
-            import urllib.request
             req_gf = urllib.request.Request("http://127.0.0.1:17179/rebuild", method="POST", data=b"")
             try:
                 with urllib.request.urlopen(req_gf, timeout=180) as r:
