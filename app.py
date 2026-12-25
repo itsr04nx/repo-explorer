@@ -318,6 +318,17 @@ class RepoHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send(502, json.dumps({"error": str(exc)}).encode(), "application/json")
 
+        if path == "/api/intel/chat":
+            user = self._current_user()
+            clen = int(self.headers.get("Content-Length") or 0)
+            try:
+                body_j = json.loads((self.rfile.read(clen) if clen > 0 else b"{}").decode("utf-8"))
+            except Exception:
+                return self._send(400, json.dumps({"ok": False, "error": "Invalid JSON"}).encode(), "application/json")
+            from repo_explorer.sg_chat import run_sg_chat
+            code, resp_j = run_sg_chat(body_j, user)
+            return self._send(code, json.dumps(resp_j, default=str).encode(), "application/json")
+
         if path == "/api/intel/reindex":
             from repo_explorer.code_intel import ENGINE
             st = ENGINE.reindex(force=True)

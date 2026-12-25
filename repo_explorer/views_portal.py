@@ -250,7 +250,7 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
     from .code_intel import ENGINE
     q_clean = (q or "").strip()
     mode = (mode or "search").strip().lower()
-    if mode not in ("search", "symbols", "refs", "correlate", "graph", "graphify"):
+    if mode not in ("search", "symbols", "refs", "correlate", "graph", "graphify", "chat"):
         mode = "search"
     st = ENGINE.status()
 
@@ -286,7 +286,90 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
         "correlate": "Repo ID, endpoint, port, service, or symbol (e.g. ai-gateway, :4000, /api/avatar)…",
         "graph": "Filter or leave blank to view firm-wide repo coupling matrix…",
         "graphify": "Query Graphify AST graph (e.g. callerAvatarImg, browser_rpc, or 'repoA -> repoB')…",
+        "chat": "Ask anything about all 15 firm codebases in natural language…",
     }
+
+    if mode == "chat":
+        repo_opts = "".join(
+            f'<button type="button" class="sgc-repo-opt" data-repo="{html.escape(r["id"])}">@{html.escape(r["id"])}</button>'
+            for r in REPOS_REGISTRY
+        )
+        starters = [
+            "Where does AI Gateway get caller avatar URLs, and which other repos use /api/avatar?",
+            "What is the shortest path from ai-gateway to myai, and what breaks if ai-gateway changes?",
+            "How does browser-gateway auth/SSO work end to end across authelia-sso-portal?",
+            "What are the top architectural hub functions (god nodes) across our codebase?",
+        ]
+        starter_html = "".join(
+            f'<button type="button" class="sgc-starter" data-q="{html.escape(sq)}">{html.escape(sq)}</button>'
+            for sq in starters
+        )
+        body = f"""
+        <main class="gh-container">
+          <section class="sg-hero" style="margin-bottom:14px;">
+            <div class="sg-modes" style="margin-bottom:0;">
+              {_mode_link("search", "Search")}
+              {_mode_link("symbols", "Symbols")}
+              {_mode_link("refs", "References")}
+              {_mode_link("correlate", "Correlate")}
+              {_mode_link("graph", "Coupling Matrix")}
+              {_mode_link("graphify", "Graphify Core")}
+              {_mode_link("chat", "&#10024; AI Chat")}
+              {stat_html}
+            </div>
+          </section>
+          <div id="sgc-root" class="sgc-shell" data-initial-q="{html.escape(q_clean)}">
+            <div class="sgc-main">
+              <div class="sgc-topbar">
+                <div class="sgc-topbar-left">
+                  <strong>Deep Search Chat</strong>
+                  <span class="sgc-badge">Sourcegraph + Graphify</span>
+                </div>
+                <div class="sgc-topbar-right">
+                  <select id="sgc-model" class="gh-btn gh-btn-sm">
+                    <option value="firm/auto" selected>Firm Auto</option>
+                    <option value="firm/fast">Firm Fast</option>
+                    <option value="firm/coding">Firm Coding</option>
+                    <option value="firm/reasoning">Firm Reasoning</option>
+                  </select>
+                  <button id="sgc-clear" type="button" class="gh-btn gh-btn-sm">New chat</button>
+                </div>
+              </div>
+              <div id="sgc-messages" class="sgc-messages">
+                <div id="sgc-empty-state" class="sgc-empty">
+                  <h3>Ask anything about your codebases</h3>
+                  <div style="font-size:13px;">Agentic natural-language search backed by Sourcegraph index, live file slices, and the Graphify AST graph with verifiable line citations.</div>
+                  <div class="sgc-starters">{starter_html}</div>
+                </div>
+              </div>
+              <div class="sgc-composer">
+                <div id="sgc-ctx-bar" class="sgc-ctx-bar"></div>
+                <div class="sgc-input-row">
+                  <textarea id="sgc-input" class="sgc-textarea" rows="2" placeholder="Ask a cross-repo question, trace an endpoint, or ask about blast radius… (Enter to send, Shift+Enter newline)"></textarea>
+                  <button id="sgc-send" type="button" class="gh-btn gh-btn-primary">Ask</button>
+                </div>
+              </div>
+            </div>
+            <aside class="sgc-side">
+              <div>
+                <h4>@ Context Repos</h4>
+                <div style="font-size:11.5px;color:var(--gh-fg-muted);margin-bottom:8px;">Pin one or more repositories to scope Deep Search (leave empty for all 15 repos).</div>
+                <div class="sgc-repo-picker">{repo_opts}</div>
+              </div>
+              <div>
+                <h4>Live Agent Tools</h4>
+                <div style="font-size:11.5px;color:var(--gh-fg-muted);line-height:1.55;">
+                  <code class="mono">code_search</code> &middot; <code class="mono">find_symbols</code><br>
+                  <code class="mono">find_references</code> &middot; <code class="mono">correlate_entity</code><br>
+                  <code class="mono">read_file_slice</code> &middot; <code class="mono">graphify_query</code><br>
+                  <code class="mono">graphify_shortest_path</code> &middot; <code class="mono">graphify_affected</code><br>
+                  <code class="mono">graphify_god_nodes</code> &middot; <code class="mono">graphify_communities</code>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </main>"""
+        return page_shell("AI Code Chat · Search & Intel", "search", user, body, len(REPOS_REGISTRY))
 
     content_html = ""
     if mode == "graphify":
@@ -571,6 +654,7 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
           {_mode_link("correlate", "Correlate")}
           {_mode_link("graph", "Coupling Matrix")}
           {_mode_link("graphify", "Graphify Core")}
+          {_mode_link("chat", "&#10024; AI Chat")}
           {stat_html}
         </div>
         <form action="/search" method="get" class="sg-search-row">
