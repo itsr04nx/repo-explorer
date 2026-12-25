@@ -403,7 +403,7 @@ def _compact_for_llm(obj: Any, limit: int = 2800) -> str:
     return txt
 
 
-def _prune_msgs(msgs: List[Dict[str, Any]], keep_recent_tools: int = 8) -> List[Dict[str, Any]]:
+def _prune_msgs(msgs: List[Dict[str, Any]], keep_recent_tools: int = 5) -> List[Dict[str, Any]]:
     """Keep system + user + recent tool payloads intact while compacting older tool outputs to stay fast & avoid 429s."""
     tool_idxs = [i for i, m in enumerate(msgs) if m.get("role") == "tool"]
     if len(tool_idxs) <= keep_recent_tools:
@@ -413,13 +413,28 @@ def _prune_msgs(msgs: List[Dict[str, Any]], keep_recent_tools: int = 8) -> List[
     for i, m in enumerate(msgs):
         if i in old_set:
             c = str(m.get("content") or "")
-            if len(c) > 450:
+            if len(c) > 280:
                 m2 = dict(m)
-                m2["content"] = c[:420] + " ...[older tool output compacted]"
+                m2["content"] = c[:260] + " ...[compacted]"
                 out.append(m2)
                 continue
         out.append(m)
     return out
+
+
+def _ultra_compact_evidence(msgs: List[Dict[str, Any]], question: str) -> List[Dict[str, Any]]:
+    """Build a <4,500-token evidence digest so even small-ITPM Groq models (gpt-oss-20b) can synthesize reliably."""
+    snippets: List[str] = []
+    for m in msgs:
+        if m.get("role") == "tool":
+            name = m.get("name") or "tool"
+            c = str(m.get("content") or "")[:900]
+            snippets.append(f"[{name}] {c}")
+    joined = "\n\n".join(snippets[-8:])[:12000]
+    return [
+        {"role": "system", "content": "Answer concisely using ONLY the code evidence provided. Cite exact `repo_id/path:line` references in Markdown."},
+        {"role": "user", "content": f"Question: {question}\n\nEvidence:\n{joined}\n\nWrite a clear, complete Markdown answer now. Do NOT call tools."},
+    ]
 
 
 def _extract_content(resp: Dict[str, Any]) -> str:
@@ -435,9 +450,10 @@ def _synthesize_final(
     user_id: str,
     msgs: List[Dict[str, Any]],
     preferred: str = "firm/fast",
+    question: str = "",
 ) -> Tuple[str, str, int, int]:
     """Guarantee a non-empty final answer from collected tool evidence across fallback tiers."""
-    synth_msgs = _prune_msgs(msgs, keep_recent_tools=10) + [{
+    synth_msgs = _prune_msgs(msgs, keep_recent_tools=6) + [{
         "role": "user",
         "content": (
             "Now write a clear, complete, well-structured Markdown answer to the original question "
@@ -446,23 +462,28 @@ def _synthesize_final(
         ),
     }]
     last_err = ""
-    for tier in _model_candidates(preferred):
-        try:
-            resp = _gw_chat_once(user_id, {
-                "model": tier,
-                "messages": synth_msgs,
-                "temperature": 0.15,
-                "max_tokens": 1800,
-            }, timeout=35)
-            txt = _extract_content(resp)
-            if txt:
-                u = resp.get("usage") or {}
-                xgw = resp.get("x_firm_gateway") or {}
-                m_used = xgw.get("model") or resp.get("model") or tier
-                return txt, m_used, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
-        except Exception as exc:
-            last_err = str(exc)[:180]
-            time.sleep(0.2)
+    # First try normal pruned context, then ultra-compact Groq-sized digest
+    attempts = [synth_msgs]
+    if question:
+        attempts.append(_ultra_compact_evidence(msgs, question))
+    for msg_set in attempts:
+        for tier in _model_candidates(preferred):
+            try:
+                resp = _gw_chat_once(user_id, {
+                    "model": tier,
+                    "messages": msg_set,
+                    "temperature": 0.15,
+                    "max_tokens": 1600,
+                }, timeout=32)
+                txt = _extract_content(resp)
+                if txt:
+                    u = resp.get("usage") or {}
+                    xgw = resp.get("x_firm_gateway") or {}
+                    m_used = xgw.get("model") or resp.get("model") or tier
+                    return txt, m_used, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+            except Exception as exc:
+                last_err = str(exc)[:180]
+                time.sleep(0.15)
     raise RuntimeError(f"Synthesis returned empty across all tiers. {last_err}")
 
 
@@ -566,7 +587,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
                     user_id,
                     active_tier,
                     {
-                        "messages": _prune_msgs(msgs, keep_recent_tools=8),
+                        "messages": _prune_msgs(msgs, keep_recent_tools=5),
                         "tools": TOOLS,
                         "tool_choice": "auto",
                         "temperature": 0.15,
@@ -602,7 +623,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
             if trace:
                 yield _sse_event("status", {"text": "Synthesizing answer from collected tool evidence…"})
                 try:
-                    final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast")
+                    final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast", question=question)
                     tok_in += si
                     tok_out += so
                 except Exception as sexc:
@@ -651,7 +672,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
             if trace:
                 yield _sse_event("status", {"text": "Empty response from model — synthesizing final answer…"})
                 try:
-                    final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast")
+                    final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast", question=question)
                     tok_in += si
                     tok_out += so
                 except Exception:
@@ -688,7 +709,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
                 res_preview = ""
                 try:
                     ro = _exec_tool(fn, args, citations)
-                    res_txt = _compact_for_llm(ro, limit=2800)
+                    res_txt = _compact_for_llm(ro, limit=1800)
                     if isinstance(ro, dict) and ro.get("error"):
                         status_s = "error"
                         err_s = str(ro.get("error"))[:240]
@@ -715,7 +736,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
     if not final_answer.strip() and trace:
         yield _sse_event("status", {"text": "Finalizing answer from tool evidence…"})
         try:
-            final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast")
+            final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast", question=question)
             tok_in += si
             tok_out += so
         except Exception:
