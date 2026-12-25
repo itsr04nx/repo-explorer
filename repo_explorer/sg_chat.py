@@ -269,9 +269,12 @@ def _read_slice(repo_id: str, rel_path: str, start: int, end: int) -> Dict[str, 
         return {"error": f"File not found: {repo_id}/{clean}"}
     lines = fp.read_text(encoding="utf-8", errors="ignore").splitlines()
     s = max(1, int(start or 1))
-    e = min(len(lines), max(s, min(s + 160, int(end or s + 100))))
+    req_end = int(end or s + 100)
+    if req_end < s:
+        req_end = s + 80
+    e = min(len(lines), max(s, min(s + 120, req_end)))
     numbered = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s, e + 1))
-    return {"repo_id": repo_id, "path": clean, "start_line": s, "end_line": e, "total_lines": len(lines), "content": numbered[:7000]}
+    return {"repo_id": repo_id, "path": clean, "start_line": s, "end_line": e, "total_lines": len(lines), "content": numbered[:5000]}
 
 
 def _tool_summary(name: str, args: Dict[str, Any]) -> str:
@@ -385,6 +388,76 @@ def _exec_tool(name: str, args: Dict[str, Any], citations: Dict[Tuple[str, str, 
     return {"error": f"Unknown tool: {name}"}
 
 
+def _compact_for_llm(obj: Any, limit: int = 2800) -> str:
+    txt = json.dumps(obj, default=str)
+    if len(txt) > limit:
+        return txt[:limit] + "...[truncated]"
+    return txt
+
+
+def _prune_msgs(msgs: List[Dict[str, Any]], keep_recent_tools: int = 8) -> List[Dict[str, Any]]:
+    """Keep system + user + recent tool payloads intact while compacting older tool outputs to stay fast & avoid 429s."""
+    tool_idxs = [i for i, m in enumerate(msgs) if m.get("role") == "tool"]
+    if len(tool_idxs) <= keep_recent_tools:
+        return msgs
+    old_set = set(tool_idxs[:-keep_recent_tools])
+    out: List[Dict[str, Any]] = []
+    for i, m in enumerate(msgs):
+        if i in old_set:
+            c = str(m.get("content") or "")
+            if len(c) > 450:
+                m2 = dict(m)
+                m2["content"] = c[:420] + " ...[older tool output compacted]"
+                out.append(m2)
+                continue
+        out.append(m)
+    return out
+
+
+def _extract_content(resp: Dict[str, Any]) -> str:
+    msg = (resp.get("choices") or [{}])[0].get("message") or {}
+    txt = str(msg.get("content") or "").strip()
+    if txt:
+        return txt
+    rc = str(msg.get("reasoning_content") or "").strip()
+    return rc
+
+
+def _synthesize_final(
+    user_id: str,
+    msgs: List[Dict[str, Any]],
+    preferred: str = "firm/fast",
+) -> Tuple[str, str, int, int]:
+    """Guarantee a non-empty final answer from collected tool evidence across fallback tiers."""
+    synth_msgs = _prune_msgs(msgs, keep_recent_tools=10) + [{
+        "role": "user",
+        "content": (
+            "Now write a clear, complete, well-structured Markdown answer to the original question "
+            "using ONLY the tool results collected above. Cite exact `repo_id/path:line` references. "
+            "Do NOT call any tools."
+        ),
+    }]
+    last_err = ""
+    for tier in _model_candidates(preferred):
+        try:
+            resp = _gw_chat_once(user_id, {
+                "model": tier,
+                "messages": synth_msgs,
+                "temperature": 0.15,
+                "max_tokens": 1800,
+            }, timeout=35)
+            txt = _extract_content(resp)
+            if txt:
+                u = resp.get("usage") or {}
+                xgw = resp.get("x_firm_gateway") or {}
+                m_used = xgw.get("model") or resp.get("model") or tier
+                return txt, m_used, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+        except Exception as exc:
+            last_err = str(exc)[:180]
+            time.sleep(0.2)
+    raise RuntimeError(f"Synthesis returned empty across all tiers. {last_err}")
+
+
 def _sse_event(ev: str, data: Dict[str, Any]) -> bytes:
     return f"event: {ev}\ndata: {json.dumps(data, default=str)}\n\n".encode("utf-8")
 
@@ -442,7 +515,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
         "- Prefer `find_references`, `correlate_entity`, `graphify_shortest_path`, `graphify_affected`, and `graphify_god_nodes` for cross-repo questions.\n"
         "- Read the exact line slice with `read_file_slice` before explaining function internals.\n"
         "- Cite exact `repo_id/path:line` references in your Markdown answer.\n"
-        "- Do not repeat identical tool calls. Write a crisp, well-structured engineering answer."
+        "- Do not repeat identical tool calls. Aim to gather evidence efficiently in 4-8 focused tool calls, then write a crisp, well-structured engineering answer."
     )
 
     msgs: List[Dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
@@ -458,8 +531,9 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
     actual_model = model
     active_tier = model
     final_answer = ""
-    wall_max = 220.0
+    wall_max = 180.0
     status_msgs: List[str] = []
+    nudged = False
 
     def _push_status(txt: str) -> None:
         status_msgs.append(txt)
@@ -468,6 +542,12 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
         if (time.perf_counter() - t0) > wall_max:
             yield _sse_event("status", {"text": "Time budget reached — synthesizing final answer…"})
             break
+        if len(trace) >= 10 and not nudged:
+            nudged = True
+            msgs.append({
+                "role": "system",
+                "content": "You have already gathered substantial tool evidence. If you have enough to answer, write your final cited Markdown answer now instead of calling more search tools.",
+            })
         yield _sse_event("status", {"text": f"Reasoning with {active_tier}…" if step == 0 else f"Analyzing tool output ({len(trace)} tool{'s' if len(trace) != 1 else ''} used)…"})
         status_msgs.clear()
         try:
@@ -475,13 +555,13 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
                 user_id,
                 active_tier,
                 {
-                    "messages": msgs,
+                    "messages": _prune_msgs(msgs, keep_recent_tools=8),
                     "tools": TOOLS,
                     "tool_choice": "auto",
                     "temperature": 0.15,
                     "max_tokens": 1800,
                 },
-                timeout=35,
+                timeout=32,
                 on_status=_push_status,
             )
             active_tier = used_tier
@@ -490,28 +570,13 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
         except Exception as exc:
             err_msg = str(exc)
             if trace:
-                yield _sse_event("status", {"text": "Model error — synthesizing answer from collected tool evidence…"})
+                yield _sse_event("status", {"text": "Synthesizing answer from collected tool evidence…"})
                 try:
-                    sresp, used_tier = _gw_chat_with_fallback(
-                        user_id,
-                        "firm/fast",
-                        {
-                            "messages": msgs + [{"role": "user", "content": "Using ONLY the tool results above, answer the user's question concisely with exact repo/path:line citations. Do not call tools."}],
-                            "temperature": 0.15,
-                            "max_tokens": 1400,
-                        },
-                        timeout=30,
-                    )
-                    final_answer = ((sresp.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-                    u = sresp.get("usage") or {}
-                    tok_in += int(u.get("prompt_tokens") or 0)
-                    tok_out += int(u.get("completion_tokens") or 0)
-                    xgw_s = sresp.get("x_firm_gateway") or {}
-                    if xgw_s.get("model"):
-                        actual_model = xgw_s["model"]
-                    else:
-                        actual_model = used_tier
-                except Exception:
+                    final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast")
+                    tok_in += si
+                    tok_out += so
+                except Exception as sexc:
+                    err_msg = f"{err_msg} | {sexc}"
                     total_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                     am = store.append_message(
                         chat_id, "assistant", "", model=actual_model, trace=trace,
@@ -550,8 +615,19 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
         tcs = msg.get("tool_calls") or []
         msgs.append(msg)
         if not tcs:
-            final_answer = msg.get("content") or ""
-            break
+            final_answer = _extract_content(resp)
+            if final_answer:
+                break
+            if trace:
+                yield _sse_event("status", {"text": "Empty response from model — synthesizing final answer…"})
+                try:
+                    final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast")
+                    tok_in += si
+                    tok_out += so
+                except Exception:
+                    pass
+                break
+            continue
 
         for tc in tcs:
             fn = (tc.get("function") or {}).get("name") or ""
@@ -565,7 +641,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
             yield _sse_event("tool_start", {
                 "index": idx, "tool": fn, "args": args, "summary": summary,
             })
-            sig = f"{fn}:{json.dumps(args, sort_keys=True)}"
+            sig = f"{fn}:{json.dumps({k: v for k, v in args.items() if k != 'limit'}, sort_keys=True)}"
             if sig in seen_calls:
                 res_txt = json.dumps({"note": "Duplicate call skipped — reuse previous result."})
                 entry = {
@@ -582,9 +658,7 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
                 res_preview = ""
                 try:
                     ro = _exec_tool(fn, args, citations)
-                    res_txt = json.dumps(ro, default=str)
-                    if len(res_txt) > 8500:
-                        res_txt = res_txt[:8500] + "...[truncated]"
+                    res_txt = _compact_for_llm(ro, limit=2800)
                     if isinstance(ro, dict) and ro.get("error"):
                         status_s = "error"
                         err_s = str(ro.get("error"))[:240]
@@ -608,8 +682,16 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
             msgs.append({"role": "tool", "tool_call_id": tc.get("id") or f"tc-{step}-{fn}", "name": fn, "content": res_txt})
 
     total_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    if not final_answer.strip() and trace:
+        yield _sse_event("status", {"text": "Finalizing answer from tool evidence…"})
+        try:
+            final_answer, actual_model, si, so = _synthesize_final(user_id, msgs, preferred="firm/fast")
+            tok_in += si
+            tok_out += so
+        except Exception:
+            pass
     cites_list = list(citations.values())
-    ans = final_answer or "No response generated."
+    ans = final_answer.strip() or "No response generated."
     am = store.append_message(
         chat_id, "assistant", ans, model=actual_model, trace=trace,
         citations=cites_list, tokens_in=tok_in, tokens_out=tok_out,
