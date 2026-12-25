@@ -254,9 +254,9 @@ def render_repo_tree(repo_cfg: Dict[str, Any], ref: str, rel_path: str, user: Di
               <div style="font-size:13px;font-family:var(--gh-mono);">{' / '.join(crumbs)}</div>
               {working_banner}
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <input id="file-filter-input" class="gh-search-input" style="max-width:220px;padding:4px 10px;" type="search" placeholder="Go to file...">
-              <a class="gh-btn gh-btn-sm" href="/repo/{rid}/new/{urllib.parse.quote(s['branch'] or 'main', safe='')}/{urllib.parse.quote(rel_path.strip('/'))}" title="Create a new file">+ New file</a>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:nowrap;flex-shrink:0;">
+              <input id="file-filter-input" class="gh-search-input" style="width:200px;min-width:130px;padding:5px 10px;flex:0 1 200px;" type="search" placeholder="Go to file...">
+              {f'<a class="gh-btn gh-btn-sm" style="white-space:nowrap;flex-shrink:0;" href="/repo/{rid}/new/{urllib.parse.quote(s["branch"] or "main", safe="")}/{urllib.parse.quote(rel_path.strip("/"))}" title="Create a new file">+ New file</a>' if not (str(repo_cfg.get("path") or "").startswith("/var/lib/firm-repo-mirrors") or repo_cfg.get("id") == "firm-config-history") else ''}
             </div>
           </div>
 
