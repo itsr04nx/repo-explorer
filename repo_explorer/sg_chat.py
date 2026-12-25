@@ -732,6 +732,12 @@ def stream_sg_chat(payload: Dict[str, Any], user: Dict[str, str]) -> Generator[b
             yield _sse_event("tool_end", {**entry, "citations": list(citations.values())})
             msgs.append({"role": "tool", "tool_call_id": tc.get("id") or f"tc-{step}-{fn}", "name": fn, "content": res_txt})
 
+        # Break runaway small-model loops (e.g. repeated malformed/duplicate args) without capping real multi-step work
+        err_or_dup = sum(1 for t in trace if t.get("status") in ("error", "cached"))
+        if err_or_dup >= 3 and sum(1 for t in trace if t.get("status") == "ok") >= 4:
+            yield _sse_event("status", {"text": "Repeated malformed/duplicate tool calls — synthesizing answer from valid evidence…"})
+            break
+
     total_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     if not final_answer.strip() and trace:
         yield _sse_event("status", {"text": "Finalizing answer from tool evidence…"})
