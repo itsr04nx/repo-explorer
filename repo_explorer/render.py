@@ -230,7 +230,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="stylesheet" href="/static/actions.css">
   <link rel="stylesheet" href="/static/commit_diff.css">
   <link rel="stylesheet" href="/static/code_intel.css?v=20261225_theme2">
-  <link rel="stylesheet" href="/static/editor.css?v=20261225_ed">
+  <link rel="stylesheet" href="/static/editor.css?v=20261225_ed2">
   <script src="/static/app.js"></script>
   <script src="/static/spa.js?v=20261223_1" defer></script>
   <script src="/static/repo_switcher.js?v=20261223_1" defer></script>
@@ -323,6 +323,7 @@ def render_repo_hero(s: Dict[str, Any], subtab: str, health_map: Dict[str, Any])
           <a class="gh-tab {'active' if subtab=='actions' else ''}" href="/repo/{rid}/actions">Actions</a>
           <a class="gh-tab {'active' if subtab=='contributors' else ''}" href="/repo/{rid}/contributors">Who Modified</a>
           <a class="gh-tab {'active' if subtab=='live' else ''}" href="/repo/{rid}/live">Live Production &amp; Uplink</a>
+          <a class="gh-tab {'active' if subtab=='settings' else ''}" href="/repo/{rid}/settings">Settings</a>
         </div>
       </div>
     </div>"""

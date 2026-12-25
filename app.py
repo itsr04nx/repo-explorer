@@ -30,7 +30,7 @@ from repo_explorer.config import (
 from repo_explorer.git_ops import _run, read_blob
 from repo_explorer.render import build_pygments_css, page_shell
 from repo_explorer.services import resolve_avatar_file
-from repo_explorer.views_editor import commit_edit, preview_edit, render_editor_page
+from repo_explorer.views_editor import commit_edit, preview_edit, render_editor_page, render_repo_settings_page, update_repo_settings
 from repo_explorer.views_actions import (
     render_action_run_detail,
     render_actions_page,
@@ -268,6 +268,8 @@ class RepoHandler(BaseHTTPRequestHandler):
                 ))
             if action == "live":
                 return self._send(200, render_repo_live(rcfg, user))
+            if action == "settings":
+                return self._send(200, render_repo_settings_page(rcfg, user))
             if action == "edit":
                 ref = parts[2] if len(parts) > 2 else "HEAD"
                 rel_p = "/".join(parts[3:]) if len(parts) > 3 else ""
@@ -285,7 +287,7 @@ class RepoHandler(BaseHTTPRequestHandler):
         msg = ""
         target = "/actions"
 
-        if path.startswith("/api/repo/") and (path.endswith("/preview") or path.endswith("/commit")):
+        if path.startswith("/api/repo/") and (path.endswith("/preview") or path.endswith("/commit") or path.endswith("/settings")):
             user = self._current_user()
             rparts = path[len("/api/repo/"):].strip("/").split("/")
             if len(rparts) != 2:
@@ -300,6 +302,9 @@ class RepoHandler(BaseHTTPRequestHandler):
                 body_j = json.loads((self.rfile.read(clen) if clen > 0 else b"{}").decode("utf-8"))
             except Exception:
                 return self._send(400, json.dumps({"ok": False, "error": "Invalid JSON"}).encode(), "application/json")
+            if rparts[1] == "settings":
+                st_out = update_repo_settings(rcfg, body_j)
+                return self._send(200, json.dumps({"ok": True, "settings": st_out}).encode(), "application/json")
             if rparts[1] == "preview":
                 return self._send(200, json.dumps(preview_edit(rcfg, body_j)).encode(), "application/json")
             code, resp_j = commit_edit(rcfg, body_j, user)

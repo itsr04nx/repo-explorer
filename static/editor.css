@@ -288,3 +288,56 @@
   border-top: 1px solid var(--gh-border);
   background: var(--gh-bg-subtle);
 }
+
+/* Per-repo Settings toggle & write-back banner */
+.ed-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--gh-border-muted);
+}
+.ed-wb-banner {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: var(--gh-accent-subtle);
+  color: var(--gh-fg);
+  border: 1px solid var(--gh-accent);
+  font-size: 13px;
+}
+.ed-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.ed-switch input { opacity: 0; width: 0; height: 0; }
+.ed-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: var(--gh-border);
+  border-radius: 999px;
+  transition: background 140ms ease;
+}
+.ed-slider:before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  left: 3px;
+  bottom: 3px;
+  background: #ffffff;
+  border-radius: 50%;
+  transition: transform 140ms ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.ed-switch input:checked + .ed-slider {
+  background: var(--gh-btn-primary-bg, #1f883d);
+}
+.ed-switch input:checked + .ed-slider:before {
+  transform: translateX(20px);
+}

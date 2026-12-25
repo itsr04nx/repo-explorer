@@ -10,6 +10,7 @@ import re
 import urllib.parse
 from typing import Any, Dict, List, Tuple
 
+from .views_editor import is_editable_repo
 from .config import REPOS_REGISTRY, REPO_MAP
 from .git_ops import (
     format_size,
@@ -256,7 +257,7 @@ def render_repo_tree(repo_cfg: Dict[str, Any], ref: str, rel_path: str, user: Di
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:nowrap;flex-shrink:0;">
               <input id="file-filter-input" class="gh-search-input" style="width:200px;min-width:130px;padding:5px 10px;flex:0 1 200px;" type="search" placeholder="Go to file...">
-              {f'<a class="gh-btn gh-btn-sm" style="white-space:nowrap;flex-shrink:0;" href="/repo/{rid}/new/{urllib.parse.quote(s["branch"] or "main", safe="")}/{urllib.parse.quote(rel_path.strip("/"))}" title="Create a new file">+ New file</a>' if not (str(repo_cfg.get("path") or "").startswith("/var/lib/firm-repo-mirrors") or repo_cfg.get("id") == "firm-config-history") else ''}
+              {f'<a class="gh-btn gh-btn-sm" style="white-space:nowrap;flex-shrink:0;" href="/repo/{rid}/new/{urllib.parse.quote(s["branch"] or "main", safe="")}/{urllib.parse.quote(rel_path.strip("/"))}" title="Create a new file">+ New file</a>' if is_editable_repo(repo_cfg) else ''}
             </div>
           </div>
 
@@ -419,7 +420,7 @@ def render_repo_blob(repo_cfg: Dict[str, Any], ref: str, rel_path: str, mode: st
             <button id="copy-code-btn" type="button" class="gh-btn gh-btn-sm">Copy</button>
             <a class="gh-btn gh-btn-sm" href="/repo/{rid}/raw/{ref_q}/{path_q}" target="_blank">Raw</a>
             <a class="gh-btn gh-btn-sm {'gh-btn-primary' if mode=='blame' else ''}" href="/repo/{rid}/blame/{ref_q}/{path_q}">Blame</a>
-            {f'<a class="gh-btn gh-btn-sm" href="/repo/{rid}/edit/{ref_q}/{path_q}" title="Edit this file">✎ Edit</a>' if not is_image or ext == '.svg' else ''}
+            {f'<a class="gh-btn gh-btn-sm" href="/repo/{rid}/edit/{ref_q}/{path_q}" title="Edit this file">✎ Edit</a>' if (is_editable_repo(repo_cfg) and (not is_image or ext == '.svg')) else ''}
           </div>
         </div>
         {content_html}

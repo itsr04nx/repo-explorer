@@ -1,8 +1,9 @@
-"""GitHub.com-faithful web file editor, live diff/Markdown preview, and Commit changes modal."""
+"""GitHub.com-faithful web file editor, live diff preview, Commit modal, write-back & per-repo Settings."""
 from __future__ import annotations
 
 import difflib
 import html
+import json
 import os
 import re
 import subprocess
@@ -20,6 +21,9 @@ from .git_ops import get_repo_summary, read_blob
 from .render import page_shell, render_repo_hero
 from .services import probe_service_health
 
+SETTINGS_DIR = Path("/var/lib/firm-repo-explorer")
+SETTINGS_FILE = SETTINGS_DIR / "settings.json"
+
 SECRET_RULES: List[Tuple[str, re.Pattern[str]]] = [
     ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b")),
     ("firm_key", re.compile(r"\bsk-firm-[0-9a-f]{16,}\b")),
@@ -32,13 +36,61 @@ BLOCKED_NAMES = {".env", "id_rsa", "id_ed25519", "credentials.json", "secrets.js
 BLOCKED_EXTS = {".key", ".pem", ".crt", ".p12", ".pfx", ".db", ".sqlite", ".sqlite3", ".pyc", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".zip", ".gz", ".tar", ".pdf"}
 MAX_EDIT_BYTES = 512 * 1024
 
+# Live source write-back mapping for mirrored repos so edits persist across firm-repo-sync!
+WRITEBACK_TARGETS: Dict[str, Dict[str, str]] = {
+    "authelia-sso-portal": {"kind": "local", "dest": "/home/ubuntu/Workspace/authelia", "label": "a1:/home/ubuntu/Workspace/authelia"},
+    "homelab-dns-utils": {"kind": "local", "dest": "/home/ubuntu/Workspace/utils", "label": "a1:/home/ubuntu/Workspace/utils"},
+    "ai-gateway": {"kind": "ssh", "host": "ubuntu@100.100.224.19", "dest": "/home/ubuntu/ai-gateway", "label": "micro-1:/home/ubuntu/ai-gateway"},
+}
+
+
+def _load_all_settings() -> Dict[str, Any]:
+    try:
+        if SETTINGS_FILE.is_file():
+            return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {"repos": {}}
+
+
+def _save_all_settings(data: Dict[str, Any]) -> None:
+    SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def get_repo_settings(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    rid = str(repo_cfg.get("id") or "")
+    all_s = _load_all_settings().get("repos") or {}
+    saved = all_s.get(rid) or {}
+    # Default: all live repos + write-back mirrors are editable; firm-config-history defaults read-only
+    default_editable = (rid != "firm-config-history")
+    wb = WRITEBACK_TARGETS.get(rid)
+    return {
+        "editable": bool(saved.get("editable", default_editable)),
+        "writeback_enabled": bool(saved.get("writeback_enabled", bool(wb))),
+        "writeback_label": wb["label"] if wb else "",
+        "is_mirror": bool(str(repo_cfg.get("path") or "").startswith("/var/lib/firm-repo-mirrors") or rid == "firm-config-history"),
+    }
+
+
+def update_repo_settings(repo_cfg: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
+    rid = str(repo_cfg.get("id") or "")
+    data = _load_all_settings()
+    repos_map = data.setdefault("repos", {})
+    cur = repos_map.setdefault(rid, {})
+    if "editable" in payload:
+        cur["editable"] = bool(payload["editable"])
+    if "writeback_enabled" in payload:
+        cur["writeback_enabled"] = bool(payload["writeback_enabled"])
+    _save_all_settings(data)
+    return get_repo_settings(repo_cfg)
+
 
 def is_editable_repo(repo_cfg: Dict[str, Any]) -> bool:
     p = str(repo_cfg.get("path") or "")
-    rid = str(repo_cfg.get("id") or "")
-    if not p or p.startswith("/var/lib/firm-repo-mirrors") or rid == "firm-config-history":
+    if not p or not os.path.isdir(os.path.join(p, ".git")):
         return False
-    return os.path.isdir(os.path.join(p, ".git"))
+    return get_repo_settings(repo_cfg)["editable"]
 
 
 def _safe_rel_path(repo_path: str, rel: str) -> Tuple[str, Path]:
@@ -75,10 +127,146 @@ def _clear_repo_caches(repo_path: str) -> None:
             _TREE_CACHE.pop(k, None)
 
 
+def _write_back_source(rid: str, clean_path: str, content: str, message: str, user: Dict[str, str]) -> Tuple[bool, str]:
+    wb = WRITEBACK_TARGETS.get(rid)
+    if not wb:
+        return True, ""
+    if wb["kind"] == "local":
+        dest_root = Path(wb["dest"]).resolve()
+        dst_fp = (dest_root / clean_path).resolve()
+        if dest_root not in dst_fp.parents:
+            return False, "write-back path escapes source root"
+        existed = dst_fp.exists()
+        old_st = dst_fp.stat() if existed else None
+        dst_fp.parent.mkdir(parents=True, exist_ok=True)
+        dst_fp.write_text(content, encoding="utf-8")
+        try:
+            if old_st:
+                os.chown(str(dst_fp), old_st.st_uid, old_st.st_gid)
+                os.chmod(str(dst_fp), old_st.st_mode & 0o777)
+            else:
+                pst = dst_fp.parent.stat()
+                os.chown(str(dst_fp), pst.st_uid, pst.st_gid)
+        except Exception:
+            pass
+        return True, f"synced live to {wb['label']}/{clean_path}"
+
+    if wb["kind"] == "ssh":
+        host = wb["host"]
+        rem_dest = f"{wb['dest']}/{clean_path}"
+        rem_dir = os.path.dirname(rem_dest)
+        uname = (user.get("name") or user.get("user") or "rohan").strip().replace("'", "")
+        uemail = (user.get("email") or f"{user.get('user') or 'rohan'}@rohan.run.place").strip().replace("'", "")
+        safe_msg = message.replace("'", "")[:140]
+        ssh_opts = ["-F", "/home/ubuntu/.ssh/config", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6"]
+        # Ensure parent dir exists and write file via stdin
+        cmd = [
+            "ssh", *ssh_opts, host,
+            f"mkdir -p '{rem_dir}' && cat > '{rem_dest}' && "
+            f"if [ -d '{wb['dest']}/.git' ]; then "
+            f"git -C '{wb['dest']}' -c user.name='{uname}' -c user.email='{uemail}' add -- '{clean_path}' && "
+            f"git -C '{wb['dest']}' -c user.name='{uname}' -c user.email='{uemail}' commit -m '{safe_msg}' || true; fi"
+        ]
+        r = subprocess.run(cmd, input=content, capture_output=True, text=True, timeout=25)
+        if r.returncode != 0:
+            return False, f"SSH write-back failed: {(r.stderr or r.stdout).strip()[:160]}"
+        return True, f"synced live & committed on {wb['label']}/{clean_path}"
+    return True, ""
+
+
+def render_repo_settings_page(repo_cfg: Dict[str, Any], user: Dict[str, str]) -> bytes:
+    health = probe_service_health()
+    s = get_repo_summary(repo_cfg)
+    rid = html.escape(s["id"])
+    st = get_repo_settings(repo_cfg)
+    ed_checked = "checked" if st["editable"] else ""
+    wb_checked = "checked" if st["writeback_enabled"] else ""
+    wb_section = ""
+    if st["writeback_label"]:
+        wb_section = f"""
+        <div class="ed-set-row">
+          <div>
+            <strong>Live source write-back</strong>
+            <div style="font-size:12.5px;color:var(--gh-fg-muted);margin-top:3px;">
+              Automatically push browser edits to <code class="mono">{html.escape(st['writeback_label'])}</code> so <code>firm-repo-sync</code> never overwrites them.
+            </div>
+          </div>
+          <label class="ed-switch">
+            <input type="checkbox" id="set-wb-toggle" {wb_checked}>
+            <span class="ed-slider"></span>
+          </label>
+        </div>"""
+
+    audit_note = ""
+    if s["id"] == "firm-config-history":
+        audit_note = '<div class="ed-ro-banner" style="margin:12px 16px 0;"><strong>Caution:</strong> <code>firm-config-history</code> is an automated 10-minute host audit snapshot. Keep browser editing off unless you have a specific reason to enable it.</div>'
+
+    body = f"""
+    {render_repo_hero(s, 'settings', health)}
+    <main class="gh-container">
+      <div class="gh-box" style="max-width:780px;">
+        <div class="gh-box-header">
+          <strong>Repository Settings &middot; {rid}</strong>
+          <span id="set-save-badge" class="gh-badge" style="display:none;background:var(--gh-success-bg);color:var(--gh-success);">Saved</span>
+        </div>
+        {audit_note}
+        <div class="ed-set-row">
+          <div>
+            <strong>Allow browser editing &amp; commits</strong>
+            <div style="font-size:12.5px;color:var(--gh-fg-muted);margin-top:3px;">
+              Shows <code>&#9998; Edit</code> and <code>+ New file</code> buttons and enables the Commit changes modal for this repository.
+            </div>
+          </div>
+          <label class="ed-switch">
+            <input type="checkbox" id="set-editable-toggle" {ed_checked}>
+            <span class="ed-slider"></span>
+          </label>
+        </div>
+        {wb_section}
+        <div class="ed-set-row" style="border-bottom:0;">
+          <div>
+            <strong>Repository Info</strong>
+            <div style="font-size:12.5px;color:var(--gh-fg-muted);margin-top:4px;">
+              Path: <code class="mono">{html.escape(s['path'])}</code><br>
+              Branch: <code class="mono">{html.escape(s['branch'] or 'main')}</code> &middot;
+              Type: <span>{'Mirror' if st['is_mirror'] else 'Live local repo'}</span>
+            </div>
+          </div>
+          <a class="gh-btn gh-btn-sm" href="/repo/{rid}">Back to Code</a>
+        </div>
+      </div>
+    </main>
+    <script>
+      (function () {{
+        var ed = document.getElementById('set-editable-toggle');
+        var wb = document.getElementById('set-wb-toggle');
+        var badge = document.getElementById('set-save-badge');
+        function save() {{
+          var body = {{ editable: !!(ed && ed.checked) }};
+          if (wb) body.writeback_enabled = !!wb.checked;
+          fetch('/api/repo/{rid}/settings', {{
+            method: 'POST',
+            headers: {{ 'Content-Type': 'application/json' }},
+            body: JSON.stringify(body)
+          }}).then(function (r) {{ return r.json(); }}).then(function (d) {{
+            if (badge && d.ok) {{
+              badge.style.display = 'inline-block';
+              setTimeout(function () {{ badge.style.display = 'none'; }}, 1800);
+            }}
+          }});
+        }}
+        if (ed) ed.addEventListener('change', save);
+        if (wb) wb.addEventListener('change', save);
+      }})();
+    </script>"""
+    return page_shell(f"Settings · {s['id']}", "repos", user, body, len(REPOS_REGISTRY))
+
+
 def render_editor_page(repo_cfg: Dict[str, Any], ref: str, rel_path: str, mode: str, user: Dict[str, str]) -> bytes:
     health = probe_service_health()
     s = get_repo_summary(repo_cfg)
     rid = html.escape(s["id"])
+    st = get_repo_settings(repo_cfg)
     editable = is_editable_repo(repo_cfg)
     cur_branch = s.get("branch") or "main"
     eff_ref = ref if ref and ref not in ("HEAD", "WORKING") else cur_branch
@@ -95,10 +283,13 @@ def render_editor_page(repo_cfg: Dict[str, Any], ref: str, rel_path: str, mode: 
             return page_shell("Cannot Edit", "repos", user, f"{render_repo_hero(s, 'code', health)}<div class='gh-container'><div class='gh-box' style='padding:20px;'>Binary or oversized file (&gt;512 KB) cannot be edited in browser.</div></div>")
         content = raw_b.decode("utf-8", errors="replace")
 
-    ro_banner = (
-        '<div class="ed-ro-banner">This repository is a <strong>read-only mirror</strong> synced automatically from its source host/config. Editing is disabled here so changes are never overwritten.</div>'
-        if not editable else ""
-    )
+    if not editable:
+        ro_banner = f'<div class="ed-ro-banner">Browser editing is currently <strong>disabled</strong> for this repository. You can toggle it on in <a href="/repo/{rid}/settings"><strong>Repository Settings &rarr;</strong></a></div>'
+    elif st["writeback_label"] and st["writeback_enabled"]:
+        ro_banner = f'<div class="ed-wb-banner">Live write-back active: commits here also sync directly to <code class="mono">{html.escape(st["writeback_label"])}</code> so <code>firm-repo-sync</code> will not overwrite your changes.</div>'
+    else:
+        ro_banner = ""
+
     cancel_href = (
         f"/repo/{rid}/blob/{ref_q}/{urllib.parse.quote(orig_path)}"
         if mode == "edit" else f"/repo/{rid}/tree/{ref_q}/{urllib.parse.quote(rel_path.strip('/'))}"
@@ -232,8 +423,9 @@ def preview_edit(repo_cfg: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str,
 
 
 def commit_edit(repo_cfg: Dict[str, Any], payload: Dict[str, Any], user: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    st = get_repo_settings(repo_cfg)
     if not is_editable_repo(repo_cfg):
-        return 403, {"ok": False, "error": "This repository is a read-only mirror and cannot be edited here."}
+        return 403, {"ok": False, "error": "Browser editing is disabled for this repository (enable it in Repository Settings)."}
 
     repo_path = str(repo_cfg["path"])
     rid = str(repo_cfg["id"])
@@ -272,7 +464,6 @@ def commit_edit(repo_cfg: Dict[str, Any], payload: Dict[str, Any], user: Dict[st
     full_path.parent.mkdir(parents=True, exist_ok=True)
     to_add = [clean_path]
 
-    # Handle rename if path changed during edit
     if mode == "edit" and orig_path and orig_path != clean_path:
         try:
             old_clean, old_full = _safe_rel_path(repo_path, orig_path)
@@ -283,10 +474,9 @@ def commit_edit(repo_cfg: Dict[str, Any], payload: Dict[str, Any], user: Dict[st
             pass
 
     full_path.write_text(content, encoding="utf-8")
-    # Ensure ubuntu:ubuntu ownership on Workspace repos if running as root
     try:
-        parent_st = full_path.parent.parent.stat() if not full_path.parent.exists() else full_path.parent.stat()
-        os.chown(str(full_path), parent_st.st_uid, parent_st.st_gid)
+        pst = full_path.parent.stat()
+        os.chown(str(full_path), pst.st_uid, pst.st_gid)
     except Exception:
         pass
 
@@ -303,6 +493,12 @@ def commit_edit(repo_cfg: Dict[str, Any], payload: Dict[str, Any], user: Dict[st
     if cm_r.returncode != 0:
         return 500, {"ok": False, "error": f"git commit failed: {cm_r.stderr.strip()[:180]}"}
 
+    wb_note = ""
+    if st["writeback_enabled"] and st["writeback_label"] and branch_mode == "direct":
+        wb_ok, wb_note = _write_back_source(rid, clean_path, content, full_msg, user)
+        if not wb_ok:
+            return 500, {"ok": False, "error": f"Committed in repo, but live write-back failed: {wb_note}"}
+
     sha = _git(repo_path, "rev-parse", "--short", "HEAD").stdout.strip()
     _clear_repo_caches(repo_path)
 
@@ -311,5 +507,6 @@ def commit_edit(repo_cfg: Dict[str, Any], payload: Dict[str, Any], user: Dict[st
         "sha": sha,
         "branch": target_branch,
         "path": clean_path,
+        "writeback": wb_note,
         "redirect_url": f"/repo/{urllib.parse.quote(rid)}/blob/{urllib.parse.quote(target_branch, safe='')}/{urllib.parse.quote(clean_path)}?committed={sha}",
     }
