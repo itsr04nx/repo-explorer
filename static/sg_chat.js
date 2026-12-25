@@ -1,5 +1,12 @@
-/* Sourcegraph Deep Search UI with Persistent Chat History + Live Claude-style Tool Call Cards (SSE) */
+/* Full-Screen Claude Desktop Deep Search Frontend (Persistent History + Live SSE Tool Calls + Custom Model Picker) */
 (function () {
+  var MODELS = [
+    { id: 'firm/auto', label: 'Firm Auto', sub: 'Balanced pool with auto tier fallback' },
+    { id: 'firm/fast', label: 'Firm Fast', sub: 'Lowest latency (Groq / GLM / CF)' },
+    { id: 'firm/coding', label: 'Firm Coding', sub: 'Code generation & tool calling pool' },
+    { id: 'firm/reasoning', label: 'Firm Reasoning', sub: 'Deep analysis & multi-step synthesis' }
+  ];
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
@@ -39,12 +46,135 @@
     return 'Older';
   }
 
+  function greetingPrefix() {
+    var h = new Date().getHours();
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  function highlightCode(raw, lang) {
+    var l = String(lang || '').toLowerCase().trim();
+    var text = String(raw || '');
+    if (l === 'diff' || l === 'patch') {
+      return text.split('\n').map(function (ln) {
+        if (ln.indexOf('+') === 0 && ln.indexOf('+++') !== 0) return '<span class="hl-add">' + esc(ln) + '</span>';
+        if (ln.indexOf('-') === 0 && ln.indexOf('---') !== 0) return '<span class="hl-del">' + esc(ln) + '</span>';
+        if (ln.indexOf('@@') === 0) return '<span class="hl-kw">' + esc(ln) + '</span>';
+        return esc(ln);
+      }).join('\n');
+    }
+
+    var isPy = (l === 'py' || l === 'python');
+    var isJs = (l === 'js' || l === 'javascript' || l === 'ts' || l === 'typescript' || l === 'jsx' || l === 'tsx' || l === 'mjs');
+    var isJson = (l === 'json' || l === 'jsonc');
+    var isSql = (l === 'sql' || l === 'sqlite');
+    var isSh = (l === 'sh' || l === 'bash' || l === 'shell' || l === 'zsh' || l === 'console' || l === 'powershell' || l === 'ps1');
+    var isYaml = (l === 'yaml' || l === 'yml' || l === 'toml' || l === 'ini' || l === 'env');
+    var isNginx = (l === 'nginx' || l === 'conf');
+    var isCss = (l === 'css' || l === 'scss');
+    var isHtml = (l === 'html' || l === 'xml' || l === 'svg');
+
+    if (isJson) {
+      return esc(text).replace(
+        /(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+        function (m, str, colon, lit, num) {
+          if (str) return colon ? '<span class="hl-key">' + str + '</span>' + colon : '<span class="hl-str">' + str + '</span>';
+          if (lit) return '<span class="hl-num">' + lit + '</span>';
+          if (num) return '<span class="hl-num">' + num + '</span>';
+          return m;
+        }
+      );
+    }
+
+    if (isHtml) {
+      return esc(text).replace(
+        /(&lt;!--[\s\S]*?--&gt;)|(&lt;\/?)([a-zA-Z0-9:_-]+)([\s\S]*?)(\/?&gt;)/g,
+        function (m, cmt, open, tag, attrs, close) {
+          if (cmt) return '<span class="hl-cmt">' + cmt + '</span>';
+          var a = (attrs || '').replace(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)(=)(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g,
+            '<span class="hl-attr">$1</span>$2<span class="hl-str">$3</span>');
+          return open + '<span class="hl-tag">' + tag + '</span>' + a + close;
+        }
+      );
+    }
+
+    var kwList = [];
+    if (isPy) {
+      kwList = ['def', 'class', 'import', 'from', 'as', 'return', 'if', 'elif', 'else', 'for', 'while', 'try', 'except', 'finally', 'with', 'raise', 'yield', 'async', 'await', 'lambda', 'pass', 'break', 'continue', 'in', 'is', 'not', 'and', 'or', 'True', 'False', 'None', 'global', 'nonlocal', 'assert'];
+    } else if (isJs) {
+      kwList = ['function', 'const', 'let', 'var', 'return', 'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'try', 'catch', 'finally', 'throw', 'new', 'class', 'extends', 'import', 'export', 'from', 'as', 'async', 'await', 'true', 'false', 'null', 'undefined', 'this', 'typeof', 'instanceof', 'in', 'of'];
+    } else if (isSql) {
+      kwList = ['SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON', 'AS', 'AND', 'OR', 'NOT', 'IN', 'IS', 'NULL', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'CREATE', 'TABLE', 'INDEX', 'IF', 'EXISTS', 'ORDER', 'BY', 'GROUP', 'LIMIT', 'DESC', 'ASC', 'PRAGMA', 'PRIMARY', 'KEY', 'FOREIGN', 'REFERENCES', 'TEXT', 'INTEGER', 'REAL'];
+    } else if (isSh) {
+      kwList = ['if', 'then', 'else', 'elif', 'fi', 'for', 'do', 'done', 'while', 'case', 'esac', 'export', 'local', 'return', 'echo', 'exit', 'set', 'sudo', 'cd', 'ls', 'cat', 'grep', 'curl', 'ssh', 'scp', 'systemctl', 'docker', 'python3', 'git'];
+    } else if (isNginx) {
+      kwList = ['server', 'location', 'proxy_pass', 'proxy_set_header', 'proxy_buffering', 'proxy_cache', 'proxy_read_timeout', 'proxy_send_timeout', 'proxy_intercept_errors', 'proxy_http_version', 'server_name', 'listen', 'ssl_certificate', 'ssl_certificate_key', 'include', 'return', 'error_page', 'auth_request', 'auth_request_set', 'add_header', 'if', 'on', 'off'];
+    } else if (isYaml) {
+      kwList = ['true', 'false', 'null', 'yes', 'no', 'on', 'off'];
+    } else if (isCss) {
+      kwList = ['important', 'px', 'rem', 'em', 'vh', 'vw', 'none', 'auto', 'flex', 'grid', 'block', 'inline', 'relative', 'absolute', 'fixed', 'sticky', 'solid'];
+    } else {
+      // Auto fallback for unlabeled code blocks
+      kwList = ['def', 'class', 'import', 'from', 'return', 'function', 'const', 'let', 'var', 'if', 'elif', 'else', 'for', 'while', 'try', 'except', 'catch', 'with', 'async', 'await', 'SELECT', 'FROM', 'WHERE', 'true', 'false', 'null', 'True', 'False', 'None'];
+    }
+
+    var kwSet = {};
+    kwList.forEach(function (k) { kwSet[isSql ? k.toUpperCase() : k] = true; });
+
+    var parts = [];
+    var re = (isJs || isCss)
+      ? /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\b\d+(?:\.\d+)?\b|\b[a-zA-Z_][a-zA-Z0-9_-]*\b(?=\s*:)|\b[a-zA-Z_][a-zA-Z0-9_]*\b)/g
+      : /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|#[^\n]*|--[^\n]*|\/\*[\s\S]*?\*\/|@[a-zA-Z_][a-zA-Z0-9_.]*|\b\d+(?:\.\d+)?\b|\b[a-zA-Z_][a-zA-Z0-9_-]*\b(?=\s*:)|\b[a-zA-Z_][a-zA-Z0-9_]*\b)/g;
+    var last = 0;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) parts.push(esc(text.slice(last, m.index)));
+      var tok = m[0];
+      if ((isPy || isSh || isYaml || isNginx || !l) && tok.indexOf('#') === 0) {
+        parts.push('<span class="hl-cmt">' + esc(tok) + '</span>');
+      } else if ((isJs || isCss || !l) && (tok.indexOf('//') === 0 || tok.indexOf('/*') === 0)) {
+        parts.push('<span class="hl-cmt">' + esc(tok) + '</span>');
+      } else if (isSql && tok.indexOf('--') === 0) {
+        parts.push('<span class="hl-cmt">' + esc(tok) + '</span>');
+      } else if (tok.charAt(0) === '"' || tok.charAt(0) === "'" || tok.charAt(0) === '`') {
+        parts.push('<span class="hl-str">' + esc(tok) + '</span>');
+      } else if (tok.charAt(0) === '@' && isPy) {
+        parts.push('<span class="hl-dec">' + esc(tok) + '</span>');
+      } else if (/^\d/.test(tok)) {
+        parts.push('<span class="hl-num">' + esc(tok) + '</span>');
+      } else if (kwSet[isSql ? tok.toUpperCase() : tok]) {
+        parts.push('<span class="hl-kw">' + esc(tok) + '</span>');
+      } else if ((isYaml || isCss) && text.slice(m.index + tok.length).match(/^\s*:/)) {
+        parts.push('<span class="hl-key">' + esc(tok) + '</span>');
+      } else if (text.slice(m.index + tok.length).match(/^\s*\(/)) {
+        parts.push('<span class="hl-fn">' + esc(tok) + '</span>');
+      } else if (/^[A-Z][a-zA-Z0-9_]+$/.test(tok) && !isSql) {
+        parts.push('<span class="hl-cls">' + esc(tok) + '</span>');
+      } else if (/^[A-Z][A-Z0-9_]{2,}$/.test(tok) && !isSql) {
+        parts.push('<span class="hl-const">' + esc(tok) + '</span>');
+      } else {
+        parts.push(esc(tok));
+      }
+      last = m.index + tok.length;
+    }
+    if (last < text.length) parts.push(esc(text.slice(last)));
+    return parts.join('');
+  }
+
   function renderMd(md) {
     var src = String(md || '');
     var blocks = [];
     src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function (_, lang, code) {
       var idx = blocks.length;
-      blocks.push('<pre><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>');
+      var lLbl = lang ? lang : 'code';
+      var cleanCode = code.replace(/\n$/, '');
+      blocks.push(
+        '<div class="ds-code-wrap">' +
+          '<div class="ds-code-head"><span>' + esc(lLbl) + '</span><button type="button" class="ds-copy-btn" data-copy-code="1">Copy</button></div>' +
+          '<pre><code>' + highlightCode(cleanCode, lang) + '</code></pre>' +
+        '</div>'
+      );
       return '\x00BLK' + idx + '\x00';
     });
     var lines = src.split('\n');
@@ -70,7 +200,7 @@
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/\[([^\]]+)\]\(([^)]+)\)/g, function (_, label, url) {
           var safe = /^(https?:\/\/|\/)/.test(url) ? url : '#';
-          return '<a href="' + safe + '">' + label + '</a>';
+          return '<a href="' + safe + '" target="_blank" rel="noopener">' + label + '</a>';
         });
     }
     for (var i = 0; i < lines.length; i++) {
@@ -162,23 +292,40 @@
     }).join('') + '</div>';
   }
 
-  function initChat() {
-    var root = document.getElementById('sgc-root');
-    if (!root || root.dataset.init === '1') return;
-    root.dataset.init = '1';
+  function syncBodyMode() {
+    var hasApp = !!document.getElementById('ds-app');
+    document.body.classList.toggle('ds-mode', hasApp);
+  }
 
-    var shell = document.getElementById('ds-shell');
+  function initChat() {
+    syncBodyMode();
+    var app = document.getElementById('ds-app');
+    if (!app || app.dataset.init === '1') return;
+    app.dataset.init = '1';
+
     var sbList = document.getElementById('ds-sb-list');
+    var sbFilter = document.getElementById('ds-sb-filter');
     var sbNew = document.getElementById('ds-sb-new');
     var sbToggle = document.getElementById('ds-sb-toggle');
     var sbOpenBtn = document.getElementById('ds-sb-open-btn');
-    var sbOpenBtn2 = document.getElementById('ds-sb-open-btn2');
-    var titleEl = document.getElementById('ds-chat-title');
+    var sbBackdrop = document.getElementById('ds-sb-backdrop');
+    var themeBtn = document.getElementById('ds-theme-btn');
+    var titleEl = document.getElementById('ds-tb-title');
+    var scrollEl = document.getElementById('ds-scroll');
+    var msgsEl = document.getElementById('sgc-messages');
+    var heroSlot = document.getElementById('ds-hero-composer-slot');
+    var dockSlot = document.getElementById('ds-dock-composer-slot');
+    var composer = document.getElementById('ds-composer');
+    var greetEl = document.getElementById('ds-greeting-txt');
 
     var reposList = [];
-    try { reposList = JSON.parse(root.dataset.repos || '[]'); } catch (e) {}
+    try { reposList = JSON.parse(app.dataset.repos || '[]'); } catch (e) {}
 
-    var msgsEl = document.getElementById('sgc-messages');
+    if (greetEl) {
+      var uname = (app.dataset.userName || 'Rohan').split(' ')[0];
+      greetEl.textContent = greetingPrefix() + ', ' + uname;
+    }
+
     var inputEl = document.getElementById('sgc-input');
     var sendBtn = document.getElementById('sgc-send');
     var chevBtn = document.getElementById('sgc-send-chev');
@@ -187,14 +334,72 @@
     var atPop = document.getElementById('sgc-at-pop');
     var promptBtn = document.getElementById('sgc-prompt-btn');
     var promptPop = document.getElementById('sgc-prompt-pop');
-    var clearBtn = document.getElementById('sgc-clear');
-    var modelSel = document.getElementById('sgc-model');
+    var modelBtn = document.getElementById('sgc-model-btn');
+    var modelLbl = document.getElementById('sgc-model-lbl');
+    var modelPop = document.getElementById('sgc-model-pop');
     var ctxRow = document.getElementById('sgc-ctx-row');
 
-    var currentChatId = root.dataset.chatId || '';
+    var currentChatId = app.dataset.chatId || '';
+    var selectedModel = 'firm/auto';
     var history = [];
     var pinnedRepos = [];
+    var allChats = [];
     var busy = false;
+
+    function placeComposer(hasMsgs) {
+      if (!composer) return;
+      var target = hasMsgs ? dockSlot : heroSlot;
+      if (target && composer.parentElement !== target) {
+        target.appendChild(composer);
+      }
+      app.classList.toggle('has-messages', !!hasMsgs);
+    }
+
+    function autoGrow() {
+      if (!inputEl) return;
+      inputEl.style.height = 'auto';
+      inputEl.style.height = Math.min(200, Math.max(52, inputEl.scrollHeight)) + 'px';
+    }
+
+    function scrollBottom() {
+      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    }
+
+    function setModel(id) {
+      var found = MODELS.filter(function (m) { return m.id === id; })[0] || MODELS[0];
+      selectedModel = found.id;
+      if (modelLbl) modelLbl.textContent = found.label;
+      if (modelPop) {
+        modelPop.innerHTML = MODELS.map(function (m) {
+          return (
+            '<button type="button" class="ds-model-opt" data-mid="' + esc(m.id) + '">' +
+              '<div><div class="ds-model-opt-t">' + esc(m.label) + '</div><div class="ds-model-opt-s">' + esc(m.sub) + '</div></div>' +
+              (m.id === selectedModel ? '<span class="ds-model-chk">&#10003;</span>' : '') +
+            '</button>'
+          );
+        }).join('');
+        modelPop.querySelectorAll('[data-mid]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            setModel(b.getAttribute('data-mid'));
+            closeAllPopovers();
+          });
+        });
+      }
+    }
+    setModel('firm/auto');
+
+    function syncThemeLbl() {
+      if (!themeBtn) return;
+      var cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      themeBtn.textContent = cur === 'dark' ? '☀ Light' : '☾ Dark';
+    }
+    syncThemeLbl();
+    if (themeBtn) {
+      themeBtn.addEventListener('click', function () {
+        if (typeof window.toggleTheme === 'function') window.toggleTheme();
+        syncThemeLbl();
+      });
+    }
 
     function updateUrl(cid) {
       try {
@@ -208,21 +413,20 @@
     }
 
     function setSidebarCollapsed(collapsed) {
-      if (!shell) return;
-      shell.classList.toggle('sidebar-collapsed', collapsed);
+      app.classList.toggle('sidebar-collapsed', collapsed);
       try { localStorage.setItem('ds_sb_collapsed', collapsed ? '1' : '0'); } catch (e) {}
     }
     try {
       if (localStorage.getItem('ds_sb_collapsed') === '1' || window.innerWidth <= 860) {
-        if (shell) shell.classList.add('sidebar-collapsed');
+        app.classList.add('sidebar-collapsed');
       }
     } catch (e) {}
     if (sbToggle) sbToggle.addEventListener('click', function () { setSidebarCollapsed(true); });
     if (sbOpenBtn) sbOpenBtn.addEventListener('click', function () { setSidebarCollapsed(false); });
-    if (sbOpenBtn2) sbOpenBtn2.addEventListener('click', function () { setSidebarCollapsed(false); });
+    if (sbBackdrop) sbBackdrop.addEventListener('click', function () { setSidebarCollapsed(true); });
 
     function closeAllPopovers() {
-      [runMenu, atPop, promptPop].forEach(function (el) { if (el) el.classList.remove('open'); });
+      [runMenu, atPop, promptPop, modelPop].forEach(function (el) { if (el) el.classList.remove('open'); });
     }
 
     function renderChips() {
@@ -287,6 +491,14 @@
         });
       });
     }
+    if (modelBtn && modelPop) {
+      modelBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var open = modelPop.classList.contains('open');
+        closeAllPopovers();
+        if (!open) modelPop.classList.add('open');
+      });
+    }
     if (chevBtn && runMenu) {
       chevBtn.addEventListener('click', function (e) {
         e.stopPropagation();
@@ -300,12 +512,33 @@
       if (runSearchOpt) runSearchOpt.addEventListener('click', function () { closeAllPopovers(); runAsSearch(); });
     }
     document.addEventListener('click', function (e) {
-      if (!e.target.closest('.ds-popover') && !e.target.closest('#sgc-at-btn') && !e.target.closest('#sgc-prompt-btn') && !e.target.closest('#sgc-send-chev')) {
+      if (!e.target.closest('.ds-popover') && !e.target.closest('#sgc-at-btn') && !e.target.closest('#sgc-prompt-btn') && !e.target.closest('#sgc-send-chev') && !e.target.closest('#sgc-model-btn')) {
         closeAllPopovers();
+      }
+      var copyCodeBtn = e.target.closest('[data-copy-code]');
+      if (copyCodeBtn) {
+        var codeEl = copyCodeBtn.closest('.ds-code-wrap') && copyCodeBtn.closest('.ds-code-wrap').querySelector('pre code');
+        if (codeEl && navigator.clipboard) {
+          navigator.clipboard.writeText(codeEl.textContent || '').then(function () {
+            copyCodeBtn.textContent = 'Copied!';
+            setTimeout(function () { copyCodeBtn.textContent = 'Copy'; }, 1400);
+          }).catch(function () {});
+        }
+      }
+      var copyAnsBtn = e.target.closest('[data-copy-ans]');
+      if (copyAnsBtn) {
+        var txt = copyAnsBtn.getAttribute('data-copy-ans') || '';
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(txt).then(function () {
+            copyAnsBtn.textContent = 'Copied!';
+            setTimeout(function () { copyAnsBtn.textContent = 'Copy answer'; }, 1400);
+          }).catch(function () {});
+        }
       }
     });
 
     inputEl.addEventListener('input', function () {
+      autoGrow();
       var val = inputEl.value.slice(0, inputEl.selectionStart || 0);
       var m = val.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/);
       if (m && atPop) {
@@ -330,75 +563,96 @@
       pinnedRepos = [];
       renderChips();
       msgsEl.innerHTML = '';
-      root.classList.remove('has-messages');
       if (titleEl) titleEl.textContent = '';
-      if (inputEl) { inputEl.value = ''; inputEl.focus(); }
+      placeComposer(false);
+      if (inputEl) { inputEl.value = ''; autoGrow(); inputEl.focus(); }
       updateUrl('');
-      refreshHistory();
+      renderHistoryList();
+    }
+
+    function renderHistoryList() {
+      if (!sbList) return;
+      var q = (sbFilter ? sbFilter.value : '').trim().toLowerCase();
+      var items = allChats.filter(function (c) {
+        return !q || (c.title || '').toLowerCase().indexOf(q) !== -1;
+      });
+      if (!items.length) {
+        sbList.innerHTML = '<div class="ds-sb-empty">' + (q ? 'No matching chats.' : 'No saved chats yet.<br>Ask a question to start one.') + '</div>';
+        return;
+      }
+      var lastBucket = '';
+      var html = '';
+      items.forEach(function (c) {
+        var b = dayBucket(c.updated_at);
+        if (b !== lastBucket) {
+          html += '<div class="ds-sb-grp">' + esc(b) + '</div>';
+          lastBucket = b;
+        }
+        var active = c.id === currentChatId ? ' active' : '';
+        var metaParts = [relTime(c.updated_at)];
+        if (c.msg_count) metaParts.push(c.msg_count + ' msg' + (c.msg_count === 1 ? '' : 's'));
+        html += (
+          '<div class="ds-sb-item' + active + '" data-open-chat="' + esc(c.id) + '">' +
+            '<div class="ds-sb-item-body">' +
+              '<div class="ds-sb-item-title">' + esc(c.title) + '</div>' +
+              '<div class="ds-sb-item-meta">' + esc(metaParts.join(' · ')) + '</div>' +
+            '</div>' +
+            '<button type="button" class="ds-sb-del" title="Delete chat" data-del-chat="' + esc(c.id) + '">&times;</button>' +
+          '</div>'
+        );
+      });
+      sbList.innerHTML = html;
+      sbList.querySelectorAll('[data-open-chat]').forEach(function (el) {
+        el.addEventListener('click', function (e) {
+          if (e.target.closest('[data-del-chat]')) return;
+          loadChat(el.getAttribute('data-open-chat'));
+        });
+      });
+      sbList.querySelectorAll('[data-del-chat]').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var did = btn.getAttribute('data-del-chat');
+          fetch('/api/intel/chats/' + encodeURIComponent(did), { method: 'DELETE' })
+            .then(function () {
+              allChats = allChats.filter(function (x) { return x.id !== did; });
+              if (did === currentChatId) resetConversation();
+              else renderHistoryList();
+            });
+        });
+      });
     }
 
     function refreshHistory() {
-      if (!sbList) return;
       fetch('/api/intel/chats')
         .then(function (r) { return r.text(); })
         .then(function (txt) {
           var d = JSON.parse(txt);
-          var items = (d && Array.isArray(d.chats)) ? d.chats : [];
-          if (!items.length) {
-            sbList.innerHTML = '<div class="ds-sb-empty">No saved chats yet.<br>Ask a question to start one.</div>';
-            return;
-          }
-          var lastBucket = '';
-          var html = '';
-          items.forEach(function (c) {
-            var b = dayBucket(c.updated_at);
-            if (b !== lastBucket) {
-              html += '<div class="ds-sb-grp">' + esc(b) + '</div>';
-              lastBucket = b;
-            }
-            var active = c.id === currentChatId ? ' active' : '';
-            var metaParts = [relTime(c.updated_at)];
-            if (c.msg_count) metaParts.push(c.msg_count + ' msg' + (c.msg_count === 1 ? '' : 's'));
-            html += (
-              '<div class="ds-sb-item' + active + '" data-open-chat="' + esc(c.id) + '">' +
-                '<div class="ds-sb-item-body">' +
-                  '<div class="ds-sb-item-title">' + esc(c.title) + '</div>' +
-                  '<div class="ds-sb-item-meta">' + esc(metaParts.join(' · ')) + '</div>' +
-                '</div>' +
-                '<button type="button" class="ds-sb-del" title="Delete chat" data-del-chat="' + esc(c.id) + '">&times;</button>' +
-              '</div>'
-            );
-          });
-          sbList.innerHTML = html;
-          sbList.querySelectorAll('[data-open-chat]').forEach(function (el) {
-            el.addEventListener('click', function (e) {
-              if (e.target.closest('[data-del-chat]')) return;
-              loadChat(el.getAttribute('data-open-chat'));
-            });
-          });
-          sbList.querySelectorAll('[data-del-chat]').forEach(function (btn) {
-            btn.addEventListener('click', function (e) {
-              e.stopPropagation();
-              var did = btn.getAttribute('data-del-chat');
-              fetch('/api/intel/chats/' + encodeURIComponent(did), { method: 'DELETE' })
-                .then(function () {
-                  if (did === currentChatId) resetConversation();
-                  else refreshHistory();
-                });
-            });
-          });
+          allChats = (d && Array.isArray(d.chats)) ? d.chats : [];
+          renderHistoryList();
         })
         .catch(function () {});
     }
+    if (sbFilter) sbFilter.addEventListener('input', renderHistoryList);
 
     function appendUser(text, repos) {
-      root.classList.add('has-messages');
+      placeComposer(true);
       var ctxHtml = (repos && repos.length) ? '<div class="ds-msg-ctx">' + repos.map(function (r) { return '<span class="ds-chip">@' + esc(r) + '</span>'; }).join('') + '</div>' : '';
       var div = document.createElement('div');
       div.className = 'ds-msg-user-wrap';
       div.innerHTML = ctxHtml + '<div class="ds-msg-user">' + esc(text) + '</div>';
       msgsEl.appendChild(div);
-      msgsEl.scrollTop = msgsEl.scrollHeight;
+      scrollBottom();
+    }
+
+    function aiHeaderHtml() {
+      return (
+        '<div class="ds-ai-head">' +
+          '<span class="ds-ai-dot">' +
+            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>' +
+          '</span>' +
+          '<span>Deep Search</span>' +
+        '</div>'
+      );
     }
 
     function renderAiResponse(holder, data, openTools) {
@@ -406,18 +660,26 @@
       var cites = Array.isArray(data.citations) ? data.citations : [];
       var stepsHtml = trace.length ? buildToolsGroupHtml(trace, data.tool_ms || 0, !!openTools) : '';
       var citesHtml = buildCitationsHtml(cites);
+      var rawAns = data.answer || data.content || '';
       var fbTag = data.fallback_used ? '<span class="sgc-fallback-tag">auto-fallback from ' + esc(data.requested_model || 'firm/auto') + '</span>' : '';
       var bodyHtml = '';
-      if (data.error && !(data.answer || data.content)) {
-        holder.classList.add('is-error');
+      if (data.error && !rawAns) {
         bodyHtml = '<div class="ds-err-box">' + esc(data.error) + '</div>';
       } else {
-        holder.classList.remove('is-error');
-        bodyHtml = '<div class="sgc-md">' + renderMd(data.answer || data.content || 'No response.') + '</div>';
+        bodyHtml = '<div class="sgc-md">' + renderMd(rawAns || 'No response.') + '</div>';
       }
-      var meta = '<div class="sgc-meta"><span>' + esc(data.model || 'firm/auto') + ' &middot; ' + esc(data.total_ms || 0) + ' ms &middot; ' + esc(data.tokens_in || 0) + ' in / ' + esc(data.tokens_out || 0) + ' out tok</span>' + fbTag + '</div>';
-      holder.innerHTML = stepsHtml + bodyHtml + citesHtml + meta;
-      msgsEl.scrollTop = msgsEl.scrollHeight;
+      var copyBtn = rawAns ? '<button type="button" class="ds-copy-btn" data-copy-ans="' + esc(rawAns) + '">Copy answer</button>' : '';
+      var meta = (
+        '<div class="sgc-meta">' +
+          '<span class="sgc-meta-l">' +
+            '<span>' + esc(data.model || selectedModel) + ' &middot; ' + esc(data.total_ms || 0) + ' ms &middot; ' + esc(data.tokens_in || 0) + ' in / ' + esc(data.tokens_out || 0) + ' out tok</span>' +
+            fbTag +
+          '</span>' +
+          copyBtn +
+        '</div>'
+      );
+      holder.innerHTML = aiHeaderHtml() + stepsHtml + bodyHtml + citesHtml + meta;
+      scrollBottom();
     }
 
     function loadChat(cid) {
@@ -432,11 +694,11 @@
           history = [];
           pinnedRepos = Array.isArray(c.pinned_repos) ? c.pinned_repos.slice() : [];
           renderChips();
-          if (modelSel && c.model) modelSel.value = c.model;
+          if (c.model) setModel(c.model);
           if (titleEl) titleEl.textContent = c.title || '';
           msgsEl.innerHTML = '';
           if (c.messages && c.messages.length) {
-            root.classList.add('has-messages');
+            placeComposer(true);
             c.messages.forEach(function (m) {
               if (m.role === 'user') {
                 appendUser(m.content, m.repos || []);
@@ -450,10 +712,10 @@
               }
             });
           } else {
-            root.classList.remove('has-messages');
+            placeComposer(false);
           }
           updateUrl(c.id);
-          refreshHistory();
+          renderHistoryList();
           if (window.innerWidth <= 860) setSidebarCollapsed(true);
         })
         .catch(function () {
@@ -477,7 +739,7 @@
 
       busy = true;
       sendBtn.disabled = true;
-      if (forcedText == null) inputEl.value = '';
+      if (forcedText == null) { inputEl.value = ''; autoGrow(); }
       closeAllPopovers();
       appendUser(raw, reposNow);
 
@@ -491,8 +753,8 @@
         var grp = liveTrace.length
           ? buildToolsGroupHtml(liveTrace, null, true, 'Investigating · ' + liveTrace.length + ' tool call' + (liveTrace.length === 1 ? '' : 's'))
           : '';
-        holder.innerHTML = grp + '<div class="ds-live-status"><span class="sgc-spinner"></span><span>' + esc(liveStatus) + '</span></div>';
-        msgsEl.scrollTop = msgsEl.scrollHeight;
+        holder.innerHTML = aiHeaderHtml() + grp + '<div class="ds-live-status"><span class="sgc-spinner"></span><span>' + esc(liveStatus) + '</span></div>';
+        scrollBottom();
       }
 
       msgsEl.appendChild(holder);
@@ -506,7 +768,7 @@
           message: cleaned,
           history: history,
           repos: reposNow,
-          model: modelSel ? modelSel.value : 'firm/auto',
+          model: selectedModel,
         }),
       })
         .then(function (resp) {
@@ -574,7 +836,7 @@
                 error: data.error || 'Chat request failed',
                 tool_ms: data.tool_ms || 0,
                 total_ms: data.total_ms || 0,
-                model: modelSel ? modelSel.value : 'firm/auto',
+                model: selectedModel,
               }, true);
               refreshHistory();
             }
@@ -642,13 +904,12 @@
         resetConversation();
       }
     });
-    if (clearBtn) clearBtn.addEventListener('click', resetConversation);
     if (sbNew) sbNew.addEventListener('click', resetConversation);
-    root.querySelectorAll('[data-q]').forEach(function (b) {
+    app.querySelectorAll('[data-q]').forEach(function (b) {
       b.addEventListener('click', function () { sendQuery(b.getAttribute('data-q')); });
     });
 
-    // Load saved chat list & hydrate ?chat=<id> if present
+    placeComposer(false);
     refreshHistory();
     var initCid = currentChatId;
     try {
@@ -657,8 +918,8 @@
     } catch (e) {}
     if (initCid) {
       loadChat(initCid);
-    } else if (root.dataset.initialQ && root.dataset.initialQ.trim()) {
-      sendQuery(root.dataset.initialQ.trim());
+    } else if (app.dataset.initialQ && app.dataset.initialQ.trim()) {
+      sendQuery(app.dataset.initialQ.trim());
     }
   }
 
