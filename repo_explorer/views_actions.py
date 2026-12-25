@@ -26,7 +26,7 @@ _PC_CACHE: Dict[str, Any] = {"ts": 0.0, "by_id": {}}
 _PC_LOCK = threading.Lock()
 HOOKED_REPOS = [
     "myai", "browser-gateway", "browser-infra", "authelia-nginx", "ai-gateway",
-    "paperclip", "db-explorer", "jobs", "incident-viewer", "repo-explorer", "run-ui", "firm-brand", "agent-driver", "firm-config-history",
+    "paperclip", "db-explorer", "jobs", "incident-viewer", "repo-explorer", "run-ui", "firm-site", "firm-brand", "agent-driver", "firm-config-history",
 ]
 
 
