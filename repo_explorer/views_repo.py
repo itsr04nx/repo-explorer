@@ -473,7 +473,7 @@ def render_commits_list(repo_cfg: Dict[str, Any], ref: str, filter_path: str, us
     filter_note = f'<div class="gh-badge gh-badge-blue" style="margin-bottom:10px;">Filtering path: {html.escape(filter_path)} · <a href="/repo/{rid}/commits">Clear</a></div>' if filter_path else ""
     body = f"""
     {render_repo_hero(s, 'commits', health)}
-    <main class="gh-container gh-container-wide">
+    <main class="gh-container">
       {filter_note}
       {''.join(sections) if sections else '<div class="gh-box" style="padding:20px;">No commits found.</div>'}
     </main>"""
