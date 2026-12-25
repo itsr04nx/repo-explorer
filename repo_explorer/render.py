@@ -229,7 +229,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="stylesheet" href="/static/repo_switcher.css?v=20261223_1">
   <link rel="stylesheet" href="/static/actions.css">
   <link rel="stylesheet" href="/static/commit_diff.css">
-  <link rel="stylesheet" href="/static/code_intel.css?v=20261225_sg">
+  <link rel="stylesheet" href="/static/code_intel.css?v=20261225_theme2">
   <script src="/static/app.js"></script>
   <script src="/static/spa.js?v=20261223_1" defer></script>
   <script src="/static/repo_switcher.js?v=20261223_1" defer></script>

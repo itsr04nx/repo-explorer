@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import html
+import json
 import re
 import os
 import urllib.parse
@@ -248,7 +249,7 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
     from .code_intel import ENGINE
     q_clean = (q or "").strip()
     mode = (mode or "search").strip().lower()
-    if mode not in ("search", "symbols", "refs", "correlate", "graph"):
+    if mode not in ("search", "symbols", "refs", "correlate", "graph", "graphify"):
         mode = "search"
     st = ENGINE.status()
 
@@ -282,11 +283,89 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
         "symbols": "Symbol name or signature (e.g. callerAvatarImg, CodeIntel, browser_batch)…",
         "refs": "Identifier, route, or env var to find across ALL repos (e.g. FIRM_AI_KEY)…",
         "correlate": "Repo ID, endpoint, port, service, or symbol (e.g. ai-gateway, :4000, /api/avatar)…",
-        "graph": "Filter or leave blank to view firm-wide repo dependency graph…",
+        "graph": "Filter or leave blank to view firm-wide repo coupling matrix…",
+        "graphify": "Query Graphify AST graph (e.g. callerAvatarImg, browser_rpc, or 'repoA -> repoB')…",
     }
 
     content_html = ""
-    if mode == "graph":
+    if mode == "graphify":
+        import urllib.request
+        def _gf(p: str) -> dict:
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:17179" + p, timeout=8) as r:
+                    return json.loads(r.read().decode("utf-8"))
+            except Exception as exc:
+                return {"error": str(exc)}
+        gstat = _gf("/status")
+        god = _gf("/god_nodes?limit=12")
+        comms = _gf("/communities?limit=14")
+        q_res = _gf("/query?q=" + urllib.parse.quote(q_clean) + "&mode=bfs&depth=2&limit=25") if q_clean and "->" not in q_clean else None
+        p_res = None
+        if "->" in q_clean:
+            parts = [x.strip() for x in q_clean.split("->", 1)]
+            if len(parts) == 2 and parts[0] and parts[1]:
+                p_res = _gf(f"/path?a={urllib.parse.quote(parts[0])}&b={urllib.parse.quote(parts[1])}")
+        aff_res = _gf("/affected?target=" + urllib.parse.quote(q_clean) + "&depth=2") if q_clean and "->" not in q_clean else None
+
+        god_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<span class="sg-sym-badge">{n.get("degree",0)} deg</span>'
+            f'<a class="gh-badge gh-badge-blue" href="/search?mode=graphify&q={urllib.parse.quote(str(n.get("label","")))}">{html.escape(str(n.get("label","")))}</a>'
+            f'<span style="color:var(--gh-fg-muted);font-size:11.5px;">{html.escape(str(n.get("source_repo","")))} &middot; {html.escape(str(n.get("community_label","")))}</span>'
+            f'</div></div>'
+            for n in (god.get("god_nodes") or [])[:12]
+        )
+        comm_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<span class="sg-sym-badge class">C{html.escape(str(c.get("id","")))}</span>'
+            f'<strong>{html.escape(str(c.get("label","")))}</strong>'
+            f'<span class="gh-badge">{c.get("size",0)} nodes</span>'
+            f'<span style="color:var(--gh-fg-muted);font-size:11.5px;">{html.escape(", ".join(c.get("repos") or []))}</span>'
+            f'</div></div>'
+            for c in (comms.get("communities") or [])[:14]
+        )
+        extra_html = ""
+        if p_res:
+            if p_res.get("found"):
+                chain = " &rarr; ".join(f'<a class="sg-chip" href="/search?mode=graphify&q={urllib.parse.quote(str(n.get("label","")))}">{html.escape(str(n.get("label","")))}</a>' for n in p_res.get("nodes", []))
+                extra_html += f'<div class="gh-box" style="margin-bottom:14px;"><div class="gh-box-header"><strong>Shortest Path ({p_res.get("length",0)} hops)</strong><span class="gh-badge">{p_res.get("took_ms",0)} ms</span></div><div class="sg-hit"><div class="sg-entity-pills">{chain}</div></div></div>'
+            else:
+                extra_html += f'<div class="gh-box" style="margin-bottom:14px;"><div class="gh-box-header"><strong>Shortest Path</strong></div><div class="sg-empty">{html.escape(str(p_res.get("error","No path found")))}</div></div>'
+        if q_res:
+            qn_rows = "".join(
+                f'<div class="sg-hit"><div class="sg-hit-meta">'
+                f'<span class="sg-sym-badge">{n.get("degree",0)} deg</span>'
+                f'<a class="gh-badge gh-badge-blue" href="/search?mode=graphify&q={urllib.parse.quote(str(n.get("label","")))}">{html.escape(str(n.get("label","")))}</a>'
+                f'<span class="mono" style="font-size:11.5px;color:var(--gh-fg-muted);">{html.escape(str(n.get("source_repo","")))} &middot; {html.escape(str(n.get("source_file","")))}</span>'
+                f'</div></div>'
+                for n in (q_res.get("nodes") or [])[:20]
+            )
+            br = " ".join(f'<span class="gh-badge">{html.escape(k)}: {v}</span>' for k, v in ((aff_res or {}).get("blast_radius_by_repo") or {}).items())
+            extra_html += (
+                f'<div class="gh-box" style="margin-bottom:14px;">'
+                f'<div class="gh-box-header"><strong>Graphify BFS Subgraph for &ldquo;{html.escape(q_clean)}&rdquo;</strong>'
+                f'<span>{br} <span class="gh-badge">{q_res.get("total_visited",0)} visited &middot; {q_res.get("took_ms",0)} ms</span></span></div>'
+                f'{qn_rows or '<div class="sg-empty">No matching Graphify nodes found.</div>'}</div>'
+            )
+        meta_line = f'graphifyy v{html.escape(str(gstat.get("version","")))} &middot; {gstat.get("repos",0)} repos &middot; {gstat.get("nodes",0)} nodes &middot; {gstat.get("edges",0)} edges ({gstat.get("cross_repo_edges",0)} cross-repo) &middot; {gstat.get("communities",0)} communities'
+        iframe_block = (
+            '<div class="gh-box" style="margin-top:14px;"><div class="gh-box-header"><strong>Interactive Graphify Knowledge Graph</strong><a class="gh-btn gh-btn-sm" href="/search/graphify-html" target="_blank" rel="noopener">Open Fullscreen ↗</a></div>'
+            '<div class="sg-iframe-wrap" style="border:0;border-radius:0;"><iframe src="/search/graphify-html" loading="lazy"></iframe></div></div>'
+            if gstat.get("html_ready") else ""
+        )
+        content_html = f"""
+        <div class="gh-box" style="margin-bottom:14px;">
+          <div class="gh-box-header"><strong>Graphify Open-Source Core</strong><span class="gh-badge">{meta_line}</span></div>
+          <div class="sg-empty" style="padding:12px 14px;">Powered by <code>graphifyy</code> (Tree-sitter AST + community clustering + BFS/DFS + shortest path + blast radius). Try <code>ai-gateway -> myai</code> for cross-repo shortest path, or click any god node below.</div>
+        </div>
+        {extra_html}
+        <div class="sg-grid">
+          <div class="gh-box"><div class="gh-box-header"><strong>God Nodes (Architectural Hubs)</strong><span class="gh-badge">{god.get("count",0)}</span></div>{god_rows or '<div class="sg-empty">Building graph…</div>'}</div>
+          <div class="gh-box"><div class="gh-box-header"><strong>Subsystem Communities</strong><span class="gh-badge">{comms.get("total",0)}</span></div>{comm_rows or '<div class="sg-empty">Building graph…</div>'}</div>
+        </div>
+        {iframe_block}"""
+
+    elif mode == "graph":
         g = ENGINE.dependency_graph()
         erows = ""
         for e in g["edges"][:50]:
@@ -490,7 +569,8 @@ def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
           {_mode_link("symbols", "Symbols")}
           {_mode_link("refs", "References")}
           {_mode_link("correlate", "Correlate")}
-          {_mode_link("graph", "Dependency Graph")}
+          {_mode_link("graph", "Coupling Matrix")}
+          {_mode_link("graphify", "Graphify Core")}
           {stat_html}
         </div>
         <form action="/search" method="get" class="sg-search-row">

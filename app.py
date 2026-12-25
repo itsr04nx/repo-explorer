@@ -92,6 +92,25 @@ class RepoHandler(BaseHTTPRequestHandler):
             payload = json.dumps({"ok": True, "service": "homelab-repo-explorer", "repos": len(REPOS_REGISTRY)}).encode()
             return self._send(200, payload, "application/json")
 
+        if path == "/search/graphify-html":
+            import urllib.request
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:17179/html", timeout=10) as r:
+                    return self._send(200, r.read(), "text/html; charset=utf-8")
+            except Exception as exc:
+                return self._send(503, f"Graphify HTML unavailable: {exc}".encode(), "text/plain")
+
+        if path.startswith("/api/intel/graphify/"):
+            import urllib.request
+            sub_gf = path[len("/api/intel/graphify/"):].strip("/")
+            qs_raw = parsed.query
+            url_gf = f"http://127.0.0.1:17179/{sub_gf}" + (f"?{qs_raw}" if qs_raw else "")
+            try:
+                with urllib.request.urlopen(url_gf, timeout=15) as r:
+                    return self._send(r.status, r.read(), r.headers.get("Content-Type", "application/json"))
+            except Exception as exc:
+                return self._send(502, json.dumps({"error": f"Graphify backend error: {exc}"}).encode(), "application/json")
+
         if path.startswith("/api/intel/"):
             from repo_explorer.code_intel import ENGINE
             sub = path[len("/api/intel/"):].strip("/")
@@ -257,6 +276,15 @@ class RepoHandler(BaseHTTPRequestHandler):
         path = urllib.parse.unquote(parsed.path)
         msg = ""
         target = "/actions"
+
+        if path == "/api/intel/graphify/rebuild":
+            import urllib.request
+            req_gf = urllib.request.Request("http://127.0.0.1:17179/rebuild", method="POST", data=b"")
+            try:
+                with urllib.request.urlopen(req_gf, timeout=180) as r:
+                    return self._send(r.status, r.read(), "application/json")
+            except Exception as exc:
+                return self._send(502, json.dumps({"error": str(exc)}).encode(), "application/json")
 
         if path == "/api/intel/reindex":
             from repo_explorer.code_intel import ENGINE
