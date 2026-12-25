@@ -219,6 +219,9 @@ def append_message(
     with _LOCK:
         con = _conn()
         try:
+            exists = con.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if not exists:
+                return {"id": mid, "created_at": now, "dropped": True}
             con.execute(
                 """
                 INSERT INTO messages
