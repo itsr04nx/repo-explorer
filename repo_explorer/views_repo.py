@@ -254,7 +254,10 @@ def render_repo_tree(repo_cfg: Dict[str, Any], ref: str, rel_path: str, user: Di
               <div style="font-size:13px;font-family:var(--gh-mono);">{' / '.join(crumbs)}</div>
               {working_banner}
             </div>
-            <input id="file-filter-input" class="gh-search-input" style="max-width:220px;padding:4px 10px;" type="search" placeholder="Go to file...">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <input id="file-filter-input" class="gh-search-input" style="max-width:220px;padding:4px 10px;" type="search" placeholder="Go to file...">
+              <a class="gh-btn gh-btn-sm" href="/repo/{rid}/new/{urllib.parse.quote(s['branch'] or 'main', safe='')}/{urllib.parse.quote(rel_path.strip('/'))}" title="Create a new file">+ New file</a>
+            </div>
           </div>
 
           <div class="gh-box">
@@ -398,6 +401,7 @@ def render_repo_blob(repo_cfg: Dict[str, Any], ref: str, rel_path: str, mode: st
     body = f"""
     {render_repo_hero(s, 'code', health)}
     <main class="gh-container">
+      {f'<div style="padding:9px 13px;margin-bottom:12px;border-radius:8px;background:var(--gh-success-bg);color:var(--gh-success);border:1px solid var(--gh-success-border);font-size:13px;">Committed changes successfully (<span class="mono">{html.escape((query_params.get("committed") or [""])[0])}</span>).</div>' if (query_params.get("committed") or [""])[0] else ''}
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
         <div style="font-size:13px;font-family:var(--gh-mono);">{' / '.join(crumbs)} <span class="gh-badge">{html.escape(ref)}</span></div>
         <a class="gh-btn gh-btn-sm" href="/repo/{rid}/commits/{ref_q}?path={path_q}">File History</a>
@@ -415,6 +419,7 @@ def render_repo_blob(repo_cfg: Dict[str, Any], ref: str, rel_path: str, mode: st
             <button id="copy-code-btn" type="button" class="gh-btn gh-btn-sm">Copy</button>
             <a class="gh-btn gh-btn-sm" href="/repo/{rid}/raw/{ref_q}/{path_q}" target="_blank">Raw</a>
             <a class="gh-btn gh-btn-sm {'gh-btn-primary' if mode=='blame' else ''}" href="/repo/{rid}/blame/{ref_q}/{path_q}">Blame</a>
+            {f'<a class="gh-btn gh-btn-sm" href="/repo/{rid}/edit/{ref_q}/{path_q}" title="Edit this file">✎ Edit</a>' if not is_image or ext == '.svg' else ''}
           </div>
         </div>
         {content_html}

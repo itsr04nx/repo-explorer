@@ -30,6 +30,7 @@ from repo_explorer.config import (
 from repo_explorer.git_ops import _run, read_blob
 from repo_explorer.render import build_pygments_css, page_shell
 from repo_explorer.services import resolve_avatar_file
+from repo_explorer.views_editor import commit_edit, preview_edit, render_editor_page
 from repo_explorer.views_actions import (
     render_action_run_detail,
     render_actions_page,
@@ -267,6 +268,14 @@ class RepoHandler(BaseHTTPRequestHandler):
                 ))
             if action == "live":
                 return self._send(200, render_repo_live(rcfg, user))
+            if action == "edit":
+                ref = parts[2] if len(parts) > 2 else "HEAD"
+                rel_p = "/".join(parts[3:]) if len(parts) > 3 else ""
+                return self._send(200, render_editor_page(rcfg, ref, rel_p, "edit", user))
+            if action == "new":
+                ref = parts[2] if len(parts) > 2 else "HEAD"
+                rel_p = "/".join(parts[3:]) if len(parts) > 3 else ""
+                return self._send(200, render_editor_page(rcfg, ref, rel_p, "new", user))
 
         return self._send(404, page_shell("404", "repos", user, "<div class='gh-container'><div class='gh-box' style='padding:20px;'>Page not found.</div></div>"))
 
@@ -275,6 +284,26 @@ class RepoHandler(BaseHTTPRequestHandler):
         path = urllib.parse.unquote(parsed.path)
         msg = ""
         target = "/actions"
+
+        if path.startswith("/api/repo/") and (path.endswith("/preview") or path.endswith("/commit")):
+            user = self._current_user()
+            rparts = path[len("/api/repo/"):].strip("/").split("/")
+            if len(rparts) != 2:
+                return self._send(404, json.dumps({"ok": False, "error": "Invalid route"}).encode(), "application/json")
+            rcfg = REPO_MAP.get(rparts[0])
+            if not rcfg:
+                return self._send(404, json.dumps({"ok": False, "error": "Unknown repository"}).encode(), "application/json")
+            clen = int(self.headers.get("Content-Length") or 0)
+            if clen > 2 * 1024 * 1024:
+                return self._send(413, json.dumps({"ok": False, "error": "Payload too large"}).encode(), "application/json")
+            try:
+                body_j = json.loads((self.rfile.read(clen) if clen > 0 else b"{}").decode("utf-8"))
+            except Exception:
+                return self._send(400, json.dumps({"ok": False, "error": "Invalid JSON"}).encode(), "application/json")
+            if rparts[1] == "preview":
+                return self._send(200, json.dumps(preview_edit(rcfg, body_j)).encode(), "application/json")
+            code, resp_j = commit_edit(rcfg, body_j, user)
+            return self._send(code, json.dumps(resp_j).encode(), "application/json")
 
         if path == "/api/intel/graphify/rebuild":
             req_gf = urllib.request.Request("http://127.0.0.1:17179/rebuild", method="POST", data=b"")
