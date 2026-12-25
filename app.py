@@ -92,6 +92,36 @@ class RepoHandler(BaseHTTPRequestHandler):
             payload = json.dumps({"ok": True, "service": "homelab-repo-explorer", "repos": len(REPOS_REGISTRY)}).encode()
             return self._send(200, payload, "application/json")
 
+        if path.startswith("/api/intel/"):
+            from repo_explorer.code_intel import ENGINE
+            sub = path[len("/api/intel/"):].strip("/")
+            if sub == "status":
+                return self._send(200, json.dumps(ENGINE.status()).encode(), "application/json")
+            if sub == "search":
+                q_p = (qs.get("q") or [""])[0]
+                lim = int((qs.get("limit") or ["60"])[0] or 60)
+                return self._send(200, json.dumps(ENGINE.search(q_p, limit=lim), default=str).encode(), "application/json")
+            if sub == "symbols":
+                return self._send(200, json.dumps(ENGINE.find_symbols(
+                    q=(qs.get("q") or [""])[0],
+                    repo=(qs.get("repo") or [""])[0],
+                    kind=(qs.get("kind") or [""])[0],
+                    limit=int((qs.get("limit") or ["50"])[0] or 50),
+                ), default=str).encode(), "application/json")
+            if sub == "refs":
+                return self._send(200, json.dumps(ENGINE.find_references(
+                    symbol=(qs.get("symbol") or qs.get("q") or [""])[0],
+                    repo=(qs.get("repo") or [""])[0],
+                    limit=int((qs.get("limit") or ["80"])[0] or 80),
+                ), default=str).encode(), "application/json")
+            if sub == "correlate":
+                return self._send(200, json.dumps(ENGINE.correlate(
+                    target=(qs.get("target") or qs.get("q") or [""])[0],
+                ), default=str).encode(), "application/json")
+            if sub == "graph":
+                return self._send(200, json.dumps(ENGINE.dependency_graph(), default=str).encode(), "application/json")
+            return self._send(404, json.dumps({"error": "Unknown intel endpoint"}).encode(), "application/json")
+
         if path == "/static/pygments.css":
             return self._send(200, build_pygments_css(), "text/css; charset=utf-8", cache="public, max-age=3600")
 
@@ -161,7 +191,7 @@ class RepoHandler(BaseHTTPRequestHandler):
             return self._send(200, render_global_activity(user))
 
         if path == "/search":
-            return self._send(200, render_search((qs.get("q") or [""])[0], user))
+            return self._send(200, render_search((qs.get("q") or [""])[0], user, mode=(qs.get("mode") or ["search"])[0]))
 
         if path == "/uplink":
             return self._send(200, render_uplink_list(user))
@@ -228,6 +258,11 @@ class RepoHandler(BaseHTTPRequestHandler):
         msg = ""
         target = "/actions"
 
+        if path == "/api/intel/reindex":
+            from repo_explorer.code_intel import ENGINE
+            st = ENGINE.reindex(force=True)
+            return self._send(200, json.dumps(st, default=str).encode(), "application/json")
+
         if path == "/actions/dispatch":
             msg = run_hook_dispatch()
             ref = self.headers.get("Referer", "")
@@ -263,6 +298,8 @@ def _warm_caches() -> None:
         from repo_explorer.services import probe_service_health
         from repo_explorer.views_actions import _ensure_bg_refresh
         _ensure_bg_refresh()
+        from repo_explorer.code_intel import ENGINE
+        ENGINE.ensure_bg_started()
         probe_service_health()
         for r in REPOS_REGISTRY:
             get_repo_summary(r)

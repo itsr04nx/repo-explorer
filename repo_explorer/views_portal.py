@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import html
+import re
 import os
 import urllib.parse
 from typing import Any, Dict, List
@@ -230,34 +231,281 @@ def render_global_activity(user: Dict[str, str]) -> bytes:
     return page_shell("Audit & History", "activity", user, body, len(REPOS_REGISTRY))
 
 
-def render_search(q: str, user: Dict[str, str]) -> bytes:
-    q_clean = q.strip()
-    matches: List[Dict[str, str]] = []
-    if len(q_clean) >= 2:
-        for r in REPOS_REGISTRY:
-            if not os.path.isdir(os.path.join(r["path"], ".git")):
-                continue
-            res = git(r["path"], "grep", "-n", "-I", "-F", "--max-count=8", q_clean)
-            if res.returncode == 0:
-                for ln in res.stdout.splitlines()[:20]:
-                    parts = ln.split(":", 2)
-                    if len(parts) == 3:
-                        matches.append({"repo_id": r["id"], "icon": r["icon"], "file": parts[0], "line": parts[1], "text": parts[2][:220]})
-    rows = "".join(
-        f'<div class="commit-row"><div style="min-width:0;flex:1;"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><img src="{html.escape(m["icon"] if str(m["icon"]).startswith(("http://", "https://", "/")) else "/icons/" + str(m["icon"]))}" style="width:18px;height:18px;"><a class="gh-badge gh-badge-blue" href="/repo/{html.escape(m["repo_id"])}">{html.escape(m["repo_id"])}</a><a class="mono" href="/repo/{html.escape(m["repo_id"])}/blob/HEAD/{urllib.parse.quote(m["file"])}#L{m["line"]}">{html.escape(m["file"])}:{m["line"]}</a></div><pre class="mono" style="margin:0;font-size:12px;color:var(--gh-fg-muted);overflow-x:auto;">{html.escape(m["text"])}</pre></div></div>'
-        for m in matches[:100]
+def _sg_highlight(text: str, terms: list) -> str:
+    esc = html.escape(text)
+    if not terms:
+        return esc
+    for t in sorted({x for x in terms if len(x) >= 2}, key=len, reverse=True)[:4]:
+        try:
+            rx = re.compile(re.escape(html.escape(t)), re.I)
+            esc = rx.sub(lambda m: f'<mark class="sg-hl">{m.group(0)}</mark>', esc)
+        except re.error:
+            pass
+    return esc
+
+
+def render_search(q: str, user: Dict[str, str], mode: str = "search") -> bytes:
+    from .code_intel import ENGINE
+    q_clean = (q or "").strip()
+    mode = (mode or "search").strip().lower()
+    if mode not in ("search", "symbols", "refs", "correlate", "graph"):
+        mode = "search"
+    st = ENGINE.status()
+
+    def _mode_link(m_key: str, label: str) -> str:
+        act = "active" if mode == m_key else ""
+        href = f"/search?mode={m_key}" + (f"&q={urllib.parse.quote(q_clean)}" if q_clean and m_key != "graph" else "")
+        return f'<a class="sg-mode {act}" href="{href}">{label}</a>'
+
+    chips_html = "".join(
+        f'<a class="sg-chip" href="/search?mode=search&q={urllib.parse.quote(cq)}">{html.escape(label)}</a>'
+        for label, cq in [
+            ("lang:python", "lang:python def "),
+            ("type:symbol", "type:symbol avatar"),
+            ("type:file", "type:file config"),
+            ("type:diff", "type:diff avatar"),
+            ("repo:myai", "repo:myai browser_batch"),
+            ("Cross-repo /api/avatar", "/api/avatar"),
+        ]
     )
+    stat_html = (
+        f'<span class="sg-stats">'
+        f'<span>{st.get("repos", 0)} repos</span>&middot;'
+        f'<span>{st.get("files", 0)} files</span>&middot;'
+        f'<span>{st.get("symbols", 0)} symbols</span>&middot;'
+        f'<span>{st.get("entities", 0)} links</span>'
+        f'</span>'
+    )
+
+    placeholders = {
+        "search": "repo:ai-gateway lang:python /regex/ type:symbol|file|diff query…",
+        "symbols": "Symbol name or signature (e.g. callerAvatarImg, CodeIntel, browser_batch)…",
+        "refs": "Identifier, route, or env var to find across ALL repos (e.g. FIRM_AI_KEY)…",
+        "correlate": "Repo ID, endpoint, port, service, or symbol (e.g. ai-gateway, :4000, /api/avatar)…",
+        "graph": "Filter or leave blank to view firm-wide repo dependency graph…",
+    }
+
+    content_html = ""
+    if mode == "graph":
+        g = ENGINE.dependency_graph()
+        erows = ""
+        for e in g["edges"][:50]:
+            pills = "".join(
+                f'<a class="sg-chip" href="/search?mode=correlate&q={urllib.parse.quote(s.split(":",1)[1])}">{html.escape(s)}</a>'
+                for s in e["shared"][:6]
+            )
+            erows += (
+                f'<div class="sg-edge-row">'
+                f'<a class="gh-badge gh-badge-blue" href="/search?mode=correlate&q={urllib.parse.quote(e["source"])}">{html.escape(e["source"])}</a>'
+                f'<span style="color:var(--gh-fg-muted);">&harr;</span>'
+                f'<a class="gh-badge gh-badge-blue" href="/search?mode=correlate&q={urllib.parse.quote(e["target"])}">{html.escape(e["target"])}</a>'
+                f'<span class="sg-weight">{e["weight"]}</span>'
+                f'<div class="sg-entity-pills">{pills}</div>'
+                f'</div>'
+            )
+        content_html = f"""
+        <div class="gh-box">
+          <div class="gh-box-header">
+            <strong>Cross-Repo Dependency &amp; Coupling Graph</strong>
+            <span class="gh-badge">{g["total_nodes"]} repos &middot; {g["total_edges"]} edges &middot; {g["took_ms"]} ms</span>
+          </div>
+          {erows or '<div class="sg-empty">Index building… refresh in a few seconds.</div>'}
+        </div>"""
+
+    elif mode == "correlate" and q_clean:
+        c = ENGINE.correlate(q_clean)
+        def_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<span class="sg-sym-badge {html.escape(s["kind"])}">{html.escape(s["kind"])}</span>'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(s["repo_id"])}">{html.escape(s["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(s["repo_id"])}/blob/HEAD/{urllib.parse.quote(s["path"])}#L{s["line"]}">{html.escape(s["path"])}:{s["line"]}</a>'
+            f'</div><pre class="sg-hit-code">{html.escape(s["signature"] or s["name"])}</pre></div>'
+            for s in c.get("definitions", [])[:15]
+        )
+        ref_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(r["repo_id"])}">{html.escape(r["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(r["repo_id"])}/blob/HEAD/{urllib.parse.quote(r["path"])}#L{r["line"]}">{html.escape(r["path"])}:{r["line"]}</a>'
+            + ('<span class="sg-sym-badge">DEF</span>' if r.get("is_def") else '')
+            + f'</div><pre class="sg-hit-code">{_sg_highlight(r["text"], [q_clean])}</pre></div>'
+            for r in c.get("references", [])[:25]
+        )
+        coupled_html = "".join(
+            f'<div class="sg-edge-row">'
+            f'<a class="gh-badge gh-badge-blue" href="/search?mode=correlate&q={urllib.parse.quote(rid)}">{html.escape(rid)}</a>'
+            f'<div class="sg-entity-pills">' + "".join(f'<a class="sg-chip" href="/search?mode=correlate&q={urllib.parse.quote(v.split(":",1)[1])}">{html.escape(v)}</a>' for v in vals[:5]) + '</div></div>'
+            for rid, vals in list(c.get("coupled_repos", {}).items())[:16]
+        )
+        ent_groups = ""
+        for ek, items in c.get("linked_entities", {}).items():
+            pills = "".join(
+                f'<a class="sg-chip" href="/search?mode=correlate&q={urllib.parse.quote(it["value"])}">{html.escape(it["value"])}'
+                + (f' ({len(it.get("also_in", []))})' if it.get("also_in") else '')
+                + '</a>'
+                for it in items[:14]
+            )
+            ent_groups += f'<div class="sg-entity-group"><div class="sg-entity-title">{html.escape(ek)}</div><div class="sg-entity-pills">{pills}</div></div>'
+        doc_rows = "".join(
+            f'<div class="sg-hit"><a class="mono" href="/repo/a1-brain/blob/HEAD/{urllib.parse.quote(d["path"])}">a1-brain/{html.escape(d["path"])}</a> <span style="color:var(--gh-fg-muted);font-size:11.5px;">{d["lines"]} lines</span></div>'
+            for d in c.get("related_docs", [])
+        )
+        commit_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(cm["repo_id"])}">{html.escape(cm["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(cm["repo_id"])}/commit/{html.escape(cm["sha"])}">{html.escape(cm["short"])}</a>'
+            f'<span style="color:var(--gh-fg-muted);">{html.escape(cm["date"])}</span>'
+            f'<span>{html.escape(cm["subject"])}</span></div></div>'
+            for cm in c.get("recent_commits", [])[:12]
+        )
+        by_repo_pills = " ".join(
+            f'<span class="gh-badge">{html.escape(k)}: {v}</span>'
+            for k, v in c.get("references_by_repo", {}).items()
+        )
+        content_html = f"""
+        <div class="sg-grid">
+          <div class="gh-box">
+            <div class="gh-box-header"><strong>Coupled Repositories</strong><span class="gh-badge">{len(c.get("coupled_repos", {}))} repos &middot; {c.get("took_ms", 0)} ms</span></div>
+            {coupled_html or '<div class="sg-empty">No cross-repo coupling edges found.</div>'}
+          </div>
+          <div class="gh-box">
+            <div class="gh-box-header"><strong>Linked Endpoints, Ports, Services &amp; Env</strong></div>
+            {ent_groups or '<div class="sg-empty">No linked entities extracted.</div>'}
+          </div>
+        </div>
+        {f'<div class="gh-box" style="margin-bottom:14px;"><div class="gh-box-header"><strong>Definitions</strong><span class="gh-badge">{len(c.get("definitions", []))}</span></div>{def_rows}</div>' if def_rows else ''}
+        <div class="gh-box" style="margin-bottom:14px;">
+          <div class="gh-box-header"><strong>Cross-Repo References</strong><span>{by_repo_pills or '<span class="gh-badge">0</span>'}</span></div>
+          {ref_rows or '<div class="sg-empty">No references found across indexed repositories.</div>'}
+        </div>
+        <div class="sg-grid">
+          <div class="gh-box">
+            <div class="gh-box-header"><strong>Related Docs (a1-brain)</strong><span class="gh-badge">{len(c.get("related_docs", []))}</span></div>
+            {doc_rows or '<div class="sg-empty">No matching docs in a1-brain.</div>'}
+          </div>
+          <div class="gh-box">
+            <div class="gh-box-header"><strong>Recent Commits</strong><span class="gh-badge">{len(c.get("recent_commits", []))}</span></div>
+            {commit_rows or '<div class="sg-empty">No matching recent commits.</div>'}
+          </div>
+        </div>"""
+
+    elif mode == "refs" and q_clean:
+        rr = ENGINE.find_references(q_clean, limit=100)
+        by_repo_pills = " ".join(f'<span class="gh-badge">{html.escape(k)}: {v}</span>' for k, v in rr["by_repo"].items())
+        rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(r["repo_id"])}">{html.escape(r["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(r["repo_id"])}/blob/HEAD/{urllib.parse.quote(r["path"])}#L{r["line"]}">{html.escape(r["path"])}:{r["line"]}</a>'
+            + ('<span class="sg-sym-badge">DEF</span>' if r.get("is_def") else '')
+            + f'<a class="sg-pivot-link" href="/search?mode=correlate&q={urllib.parse.quote(q_clean)}">Correlate &rarr;</a>'
+            f'</div><pre class="sg-hit-code">{_sg_highlight(r["text"], [q_clean])}</pre></div>'
+            for r in rr["references"]
+        )
+        content_html = f"""
+        <div class="gh-box">
+          <div class="gh-box-header"><strong>References for &ldquo;{html.escape(q_clean)}&rdquo;</strong><span>{by_repo_pills} <span class="gh-badge">{rr["total_refs"]} hits &middot; {rr["took_ms"]} ms</span></span></div>
+          {rows or '<div class="sg-empty">No references found.</div>'}
+        </div>"""
+
+    elif mode == "symbols":
+        sr = ENGINE.find_symbols(q=q_clean, limit=80)
+        rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<span class="sg-sym-badge {html.escape(s["kind"])}">{html.escape(s["kind"])}</span>'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(s["repo_id"])}">{html.escape(s["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(s["repo_id"])}/blob/HEAD/{urllib.parse.quote(s["path"])}#L{s["line"]}">{html.escape(s["path"])}:{s["line"]}</a>'
+            f'<a class="sg-pivot-link" href="/search?mode=refs&q={urllib.parse.quote(s["name"])}">Find refs &rarr;</a>'
+            f'</div><pre class="sg-hit-code">{_sg_highlight(s["signature"] or s["name"], [q_clean])}</pre>'
+            + (f'<div style="font-size:11.5px;color:var(--gh-fg-muted);">{html.escape(s["doc"])}</div>' if s.get("doc") else '')
+            + '</div>'
+            for s in sr["symbols"]
+        )
+        content_html = f"""
+        <div class="gh-box">
+          <div class="gh-box-header"><strong>Symbols {f"matching &ldquo;{html.escape(q_clean)}&rdquo;" if q_clean else "(Sample)"}</strong><span class="gh-badge">{sr["count"]} symbols &middot; {sr["took_ms"]} ms</span></div>
+          {rows or '<div class="sg-empty">No matching symbols found.</div>'}
+        </div>"""
+
+    else:
+        res = ENGINE.search(q_clean, limit=80) if q_clean else {"matches": [], "symbols": [], "files": [], "commits": [], "total": 0, "took_ms": 0.0, "parsed": {"terms": []}}
+        terms = (res.get("parsed") or {}).get("terms") or []
+        sym_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<span class="sg-sym-badge {html.escape(s["kind"])}">{html.escape(s["kind"])}</span>'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(s["repo_id"])}">{html.escape(s["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(s["repo_id"])}/blob/HEAD/{urllib.parse.quote(s["path"])}#L{s["line"]}">{html.escape(s["path"])}:{s["line"]}</a>'
+            f'<a class="sg-pivot-link" href="/search?mode=correlate&q={urllib.parse.quote(s["name"])}">Correlate &rarr;</a>'
+            f'</div><pre class="sg-hit-code">{_sg_highlight(s["signature"] or s["name"], terms)}</pre></div>'
+            for s in res["symbols"][:15]
+        )
+        file_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(f["repo_id"])}">{html.escape(f["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(f["repo_id"])}/blob/HEAD/{urllib.parse.quote(f["path"])}">{html.escape(f["path"])}</a>'
+            f'<span class="gh-badge">{html.escape(f["lang"])}</span>'
+            f'<span style="color:var(--gh-fg-muted);">{f["lines"]} lines</span></div></div>'
+            for f in res["files"][:40]
+        )
+        commit_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(cm["repo_id"])}">{html.escape(cm["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(cm["repo_id"])}/commit/{html.escape(cm["sha"])}">{html.escape(cm["short"])}</a>'
+            f'<span style="color:var(--gh-fg-muted);">{html.escape(cm["date"])}</span>'
+            f'<span>{html.escape(cm["subject"])}</span></div></div>'
+            for cm in res["commits"][:25]
+        )
+        code_rows = "".join(
+            f'<div class="sg-hit"><div class="sg-hit-meta">'
+            f'<a class="gh-badge gh-badge-blue" href="/repo/{html.escape(m["repo_id"])}">{html.escape(m["repo_id"])}</a>'
+            f'<a class="mono" href="/repo/{html.escape(m["repo_id"])}/blob/HEAD/{urllib.parse.quote(m["path"])}#L{m["line"]}">{html.escape(m["path"])}:{m["line"]}</a>'
+            f'<span class="gh-badge">{html.escape(m["lang"])}</span>'
+            f'<a class="sg-pivot-link" href="/search?mode=correlate&q={urllib.parse.quote(m["repo_id"])}">Correlate repo &rarr;</a>'
+            f'</div><pre class="sg-hit-code">{_sg_highlight(m["text"], terms)}</pre></div>'
+            for m in res["matches"][:80]
+        )
+        sections = []
+        if sym_rows:
+            sections.append(f'<div class="gh-box" style="margin-bottom:14px;"><div class="gh-box-header"><strong>Symbol Definitions</strong><span class="gh-badge">{len(res["symbols"])}</span></div>{sym_rows}</div>')
+        if file_rows:
+            sections.append(f'<div class="gh-box" style="margin-bottom:14px;"><div class="gh-box-header"><strong>Matching Files</strong><span class="gh-badge">{len(res["files"])}</span></div>{file_rows}</div>')
+        if commit_rows:
+            sections.append(f'<div class="gh-box" style="margin-bottom:14px;"><div class="gh-box-header"><strong>Matching Commits</strong><span class="gh-badge">{len(res["commits"])}</span></div>{commit_rows}</div>')
+        empty_code = (
+            '<div class="sg-empty">No code matches found. Try fewer filters or switch to Correlate mode.</div>'
+            if q_clean
+            else '<div class="sg-empty">Enter a query above — try <code>repo:ai-gateway /api/avatar</code>, <code>lang:python def </code>, or switch to <strong>Correlate</strong> / <strong>Dependency Graph</strong> to trace how all 15 firm codebases connect.</div>'
+        )
+        sections.append(
+            f'<div class="gh-box">'
+            f'<div class="gh-box-header"><strong>Code Results {f"for &ldquo;{html.escape(q_clean)}&rdquo;" if q_clean else ""}</strong><span class="gh-badge">{res["total"]} total &middot; {res["took_ms"]} ms</span></div>'
+            f'{code_rows or empty_code}'
+            f'</div>'
+        )
+        content_html = "".join(sections)
+
     body = f"""
     <main class="gh-container">
-      <form action="/search" method="get" style="display:flex;gap:8px;margin-bottom:16px;">
-        <input class="gh-search-input" style="padding-left:12px;max-width:520px;" type="search" name="q" value="{html.escape(q_clean)}" placeholder="Search exact string across all core repositories...">
-        <button class="gh-btn gh-btn-primary" type="submit">Search Code</button>
-      </form>
-      <div class="gh-box">
-        <div class="gh-box-header"><strong>Search Results {f'for &ldquo;{html.escape(q_clean)}&rdquo;' if q_clean else ''}</strong><span class="gh-badge">{len(matches)} matches</span></div>
-        {rows if rows else '<div style="padding:20px;color:var(--gh-fg-muted);">Enter at least 2 characters to search code across all core homelab repositories.</div>'}
-      </div>
+      <section class="sg-hero">
+        <div class="sg-modes">
+          {_mode_link("search", "Search")}
+          {_mode_link("symbols", "Symbols")}
+          {_mode_link("refs", "References")}
+          {_mode_link("correlate", "Correlate")}
+          {_mode_link("graph", "Dependency Graph")}
+          {stat_html}
+        </div>
+        <form action="/search" method="get" class="sg-search-row">
+          <input type="hidden" name="mode" value="{html.escape(mode)}">
+          <input class="sg-search-input" type="search" name="q" value="{html.escape(q_clean)}" placeholder="{html.escape(placeholders.get(mode, ''))}">
+          <button class="gh-btn gh-btn-primary" type="submit">Run</button>
+        </form>
+        <div class="sg-chips">
+          <span style="color:var(--gh-fg-muted);">Try:</span>
+          {chips_html}
+        </div>
+        <div class="sg-api-note">
+          Agent API &amp; MCP: <code>/api/intel/search</code> <code>/api/intel/symbols</code> <code>/api/intel/refs</code> <code>/api/intel/correlate</code> <code>/api/intel/graph</code> &middot; MCP: <code>firm-code-intel-mcp</code>
+        </div>
+      </section>
+      {content_html}
     </main>"""
-    return page_shell("Code Search", "search", user, body, len(REPOS_REGISTRY))
-
-
+    return page_shell("Code Search & Intel", "search", user, body, len(REPOS_REGISTRY))

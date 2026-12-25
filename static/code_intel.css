@@ -1,0 +1,220 @@
+/* Sourcegraph-style Firm Code Intelligence workbench (inherits RunUI / GH tokens) */
+.sg-hero {
+  background: var(--gh-canvas-subtle, #f6f8fa);
+  border: 1px solid var(--gh-border-default, #d0d7de);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+.sg-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.sg-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--gh-fg-muted, #57606a);
+  border: 1px solid var(--gh-border-default, #d0d7de);
+  background: var(--gh-canvas-default, #fff);
+  text-decoration: none;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.sg-mode:hover {
+  color: var(--gh-fg-default, #24292f);
+  border-color: var(--gh-accent-fg, #0969da);
+}
+.sg-mode.active {
+  background: var(--gh-accent-fg, #0969da);
+  border-color: var(--gh-accent-fg, #0969da);
+  color: #fff;
+}
+.sg-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.sg-search-input {
+  flex: 1 1 360px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--gh-border-default, #d0d7de);
+  background: var(--gh-canvas-default, #fff);
+  color: var(--gh-fg-default, #24292f);
+}
+.sg-search-input:focus {
+  outline: none;
+  border-color: var(--gh-accent-fg, #0969da);
+  box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.16);
+}
+.sg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 11.5px;
+}
+.sg-chip {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--gh-border-default, #d0d7de);
+  background: var(--gh-canvas-default, #fff);
+  color: var(--gh-fg-muted, #57606a);
+  cursor: pointer;
+  text-decoration: none;
+}
+.sg-chip:hover {
+  border-color: var(--gh-accent-fg, #0969da);
+  color: var(--gh-accent-fg, #0969da);
+}
+.sg-stats {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--gh-fg-muted, #57606a);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.sg-sym-badge {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.02em;
+  background: rgba(9, 105, 218, 0.12);
+  color: #0969da;
+}
+.sg-sym-badge.class { background: rgba(130, 80, 223, 0.14); color: #8250df; }
+.sg-sym-badge.route, .sg-sym-badge.server_name, .sg-sym-badge.upstream { background: rgba(26, 127, 55, 0.14); color: #1a7f37; }
+.sg-sym-badge.const, .sg-sym-badge.css_var { background: rgba(191, 135, 0, 0.16); color: #9a6700; }
+.sg-sym-badge.h1, .sg-sym-badge.h2, .sg-sym-badge.h3 { background: rgba(87, 96, 106, 0.14); color: #57606a; }
+[data-theme="dark"] .sg-sym-badge { background: rgba(88, 166, 255, 0.18); color: #79c0ff; }
+[data-theme="dark"] .sg-sym-badge.class { background: rgba(188, 140, 255, 0.18); color: #d2a8ff; }
+[data-theme="dark"] .sg-sym-badge.route, [data-theme="dark"] .sg-sym-badge.server_name, [data-theme="dark"] .sg-sym-badge.upstream { background: rgba(63, 185, 80, 0.18); color: #56d364; }
+[data-theme="dark"] .sg-sym-badge.const, [data-theme="dark"] .sg-sym-badge.css_var { background: rgba(210, 153, 34, 0.2); color: #e3b341; }
+[data-theme="dark"] .sg-sym-badge.h1, [data-theme="dark"] .sg-sym-badge.h2, [data-theme="dark"] .sg-sym-badge.h3 { background: rgba(139, 148, 158, 0.2); color: #c9d1d9; }
+.sg-hit {
+  padding: 10px 14px;
+  border-top: 1px solid var(--gh-border-muted, #d8dee4);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sg-hit-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12px;
+}
+.sg-hit-code {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--gh-canvas-subtle, #f6f8fa);
+  border: 1px solid var(--gh-border-muted, #d8dee4);
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre;
+  color: var(--gh-fg-default, #24292f);
+}
+.sg-hl {
+  background: rgba(255, 212, 59, 0.45);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+[data-theme="dark"] .sg-hl {
+  background: rgba(210, 153, 34, 0.38);
+  color: #fff;
+}
+.sg-edge-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--gh-border-muted, #d8dee4);
+  flex-wrap: wrap;
+}
+.sg-weight {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(9, 105, 218, 0.12);
+  color: #0969da;
+}
+[data-theme="dark"] .sg-weight {
+  background: rgba(88, 166, 255, 0.2);
+  color: #79c0ff;
+}
+.sg-pivot-link {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--gh-accent-fg, #0969da);
+  text-decoration: none;
+}
+.sg-pivot-link:hover { text-decoration: underline; }
+.sg-entity-group {
+  padding: 10px 14px;
+  border-top: 1px solid var(--gh-border-muted, #d8dee4);
+}
+.sg-entity-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gh-fg-muted, #57606a);
+  margin-bottom: 6px;
+}
+.sg-entity-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sg-empty {
+  padding: 22px 18px;
+  color: var(--gh-fg-muted, #57606a);
+  font-size: 13px;
+}
+.sg-api-note {
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: var(--gh-fg-muted, #57606a);
+}
+.sg-api-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--gh-canvas-subtle, #f6f8fa);
+  border: 1px solid var(--gh-border-muted, #d8dee4);
+}

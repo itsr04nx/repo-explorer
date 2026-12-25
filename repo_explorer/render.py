@@ -229,6 +229,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="stylesheet" href="/static/repo_switcher.css?v=20261223_1">
   <link rel="stylesheet" href="/static/actions.css">
   <link rel="stylesheet" href="/static/commit_diff.css">
+  <link rel="stylesheet" href="/static/code_intel.css?v=20261225_sg">
   <script src="/static/app.js"></script>
   <script src="/static/spa.js?v=20261223_1" defer></script>
   <script src="/static/repo_switcher.js?v=20261223_1" defer></script>
@@ -269,7 +270,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
     <a class="gh-tab {'active' if active_tab=='services' else ''}" href="/services">Live Production Apps</a>
     <a class="gh-tab {'active' if active_tab=='uplink' else ''}" href="/uplink">GitHub Uplink {f'<span class=\"gh-counter\">{gh_count}</span>' if gh_count else ''}</a>
     <a class="gh-tab {'active' if active_tab=='activity' else ''}" href="/activity">Audit &amp; History</a>
-    <a class="gh-tab {'active' if active_tab=='search' else ''}" href="/search">Code Search</a>
+    <a class="gh-tab {'active' if active_tab=='search' else ''}" href="/search">Code Search &amp; Intel</a>
   </nav>
 </header>
 <script type="application/json" id="repo-switcher-data">{_repo_switcher_json()}</script>
