@@ -224,7 +224,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="apple-touch-icon" sizes="180x180" href="https://ui.rohan.run.place/brand/assets/repo/apple-touch-icon.png">
   <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui.css?v=20261221_global">
   <script>(function(){{try{{var c=document.cookie,s=c.indexOf("rui_theme=dark")!==-1?"dark":c.indexOf("rui_theme=light")!==-1?"light":localStorage.getItem("rui-theme"),t=(s==="dark"||s==="light")?s:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);}}catch(e){{}}}})();</script>
-  <link rel="stylesheet" href="/static/style.css?v=20261225_full">
+  <link rel="stylesheet" href="/static/style.css?v=20261225_commitwide">
   <link rel="stylesheet" href="/static/pygments.css">
   <link rel="stylesheet" href="/static/repo_switcher.css?v=20261223_1">
   <link rel="stylesheet" href="/static/actions.css">

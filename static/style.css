@@ -103,7 +103,7 @@ code, pre, .mono {
   z-index: 40;
 }
 .gh-header-top {
-  max-width: 100%;
+  max-width: 1400px;
   margin: 0 auto;
   padding: 12px 24px;
   display: flex;
@@ -178,7 +178,7 @@ code, pre, .mono {
 }
 
 .gh-nav-tabs {
-  max-width: 100%;
+  max-width: 1400px;
   margin: 0 auto;
   padding: 0 24px;
   display: flex;
@@ -270,7 +270,7 @@ code, pre, .mono {
 }
 
 /* Container & Layout */
-.gh-container { max-width: 100%; margin: 0 auto; padding: 22px 24px 48px; }
+.gh-container { max-width: 1400px; margin: 0 auto; padding: 22px 24px 48px; }
 .gh-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
@@ -378,7 +378,7 @@ code, pre, .mono {
   border-bottom: 1px solid var(--gh-border);
   padding: 16px 24px 0;
 }
-.repo-hero-inner { max-width: 100%; margin: 0 auto; }
+.repo-hero-inner { max-width: 1400px; margin: 0 auto; }
 .repo-hero-row {
   display: flex;
   align-items: center;
@@ -590,3 +590,6 @@ pre,
   line-height: 20px;
   tab-size: 4;
 }
+
+/* Full-width layout scoped strictly to commit explorer / diff views */
+.gh-container.gh-container-wide { max-width: 100%; }

@@ -204,7 +204,7 @@ def render_repo_settings_page(repo_cfg: Dict[str, Any], user: Dict[str, str]) ->
     body = f"""
     {render_repo_hero(s, 'settings', health)}
     <main class="gh-container">
-      <div class="gh-box">
+      <div class="gh-box" style="max-width:780px;">
         <div class="gh-box-header">
           <strong>Repository Settings &middot; {rid}</strong>
           <span id="set-save-badge" class="gh-badge" style="display:none;background:var(--gh-success-bg);color:var(--gh-success);">Saved</span>
