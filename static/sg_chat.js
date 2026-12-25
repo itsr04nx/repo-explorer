@@ -162,7 +162,18 @@
     return parts.join('');
   }
 
-  function renderMd(md) {
+  function repoHref(repoId, relPath, startLine, endLine) {
+    var cleanPath = String(relPath || '').replace(/^\/+/, '');
+    var hash = '';
+    if (startLine) {
+      hash = '#L' + startLine + (endLine && endLine !== startLine ? ('-L' + endLine) : '');
+    }
+    return '/repo/' + encodeURIComponent(repoId) + '/blob/HEAD/' + cleanPath.split('/').map(encodeURIComponent).join('/') + hash;
+  }
+
+  function renderMd(md, reposList, collectRefs) {
+    var repoSet = {};
+    (reposList || []).forEach(function (r) { repoSet[r] = true; });
     var src = String(md || '');
     var blocks = [];
     src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function (_, lang, code) {
@@ -194,14 +205,45 @@
       out.push(html + '</table>');
       tbl = [];
     }
+    function makeRefLink(rid, path, sLine, eLine) {
+      var s = sLine ? parseInt(sLine, 10) : 0;
+      var e = eLine ? parseInt(eLine, 10) : 0;
+      var label = rid + '/' + path + (s ? (':' + s + (e && e !== s ? ('-' + e) : '')) : '');
+      var url = repoHref(rid, path, s, e);
+      if (collectRefs) {
+        collectRefs({ repo_id: rid, path: path, line: s || 1, end_line: e || 0 });
+      }
+      return '<a class="ds-inline-ref" href="' + url + '" target="_blank" rel="noopener" title="Open ' + esc(label) + ' in Repo Explorer">' +
+        '<svg class="ds-ref-ico" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>' +
+        '<span>' + esc(label) + '</span></a>';
+    }
     function inline(t) {
-      return esc(t)
-        .replace(/`([^`]+)`/g, '<code>$1</code>')
+      var refSlots = [];
+      function stash(htmlStr) {
+        var k = refSlots.length;
+        refSlots.push(htmlStr);
+        return '\x00REF' + k + '\x00';
+      }
+      var s = String(t || '');
+      // 1. Backticked repo_id/path[:line[-end]] → compact inline clickable citation pill
+      s = s.replace(/`([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.\-\/]+\.[a-zA-Z0-9]+)(?::(\d+)(?:-(\d+))?)?`/g, function (m, rid, path, ln1, ln2) {
+        if (repoSet[rid]) return stash(makeRefLink(rid, path, ln1, ln2));
+        return m;
+      });
+      // 2. Remaining markdown code / links / bold
+      s = esc(s)
+        .replace(/`([^`]+)`/g, function (_, codeTxt) { return stash('<code>' + codeTxt + '</code>'); })
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/\[([^\]]+)\]\(([^)]+)\)/g, function (_, label, url) {
           var safe = /^(https?:\/\/|\/)/.test(url) ? url : '#';
-          return '<a href="' + safe + '" target="_blank" rel="noopener">' + label + '</a>';
+          return stash('<a class="ds-inline-link" href="' + safe + '" target="_blank" rel="noopener">' + label + '</a>');
         });
+      // 3. Bare repo_id/path:line mentions outside code/links
+      s = s.replace(/(^|[\s(])([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.\-\/]+\.[a-zA-Z0-9]+):(\d+)(?:-(\d+))?/g, function (m, pre, rid, path, ln1, ln2) {
+        if (repoSet[rid]) return pre + stash(makeRefLink(rid, path, ln1, ln2));
+        return m;
+      });
+      return s.replace(/\x00REF(\d+)\x00/g, function (_, idx) { return refSlots[parseInt(idx, 10)]; });
     }
     for (var i = 0; i < lines.length; i++) {
       var ln = lines[i];
@@ -285,10 +327,12 @@
 
   function buildCitationsHtml(cites) {
     if (!cites || !cites.length) return '';
-    return '<div class="sgc-cites"><span class="sgc-cites-lbl">Sources:</span>' + cites.map(function (c) {
-      var url = '/repo/' + encodeURIComponent(c.repo_id) + '/blob/HEAD/' + encodeURI(c.path) + (c.line ? ('#L' + c.line) : '');
-      var lbl = c.repo_id + '/' + c.path + (c.line ? (':' + c.line) : '');
-      return '<a class="sgc-cite-pill" href="' + url + '" target="_blank" rel="noopener">' + esc(lbl) + '</a>';
+    return '<div class="sgc-cites"><span class="sgc-cites-lbl">References</span>' + cites.map(function (c, i) {
+      var s = c.line || 0;
+      var e = c.end_line || 0;
+      var url = repoHref(c.repo_id, c.path, s, e);
+      var lbl = c.repo_id + '/' + c.path + (s ? (':' + s + (e && e !== s ? ('-' + e) : '')) : '');
+      return '<a class="sgc-cite-pill" href="' + url + '" target="_blank" rel="noopener" title="' + esc(lbl) + '"><span class="sgc-cite-num">' + (i + 1) + '</span><span>' + esc(lbl) + '</span></a>';
     }).join('') + '</div>';
   }
 
@@ -657,17 +701,27 @@
 
     function renderAiResponse(holder, data, openTools) {
       var trace = Array.isArray(data.trace) ? data.trace : [];
-      var cites = Array.isArray(data.citations) ? data.citations : [];
+      var baseCites = Array.isArray(data.citations) ? data.citations : [];
+      var seenRef = {};
+      var mergedCites = [];
+      function addRef(c) {
+        if (!c || !c.repo_id || !c.path) return;
+        var k = c.repo_id + '/' + c.path + ':' + (c.line || 1) + '-' + (c.end_line || 0);
+        if (seenRef[k] || mergedCites.length >= 24) return;
+        seenRef[k] = true;
+        mergedCites.push(c);
+      }
       var stepsHtml = trace.length ? buildToolsGroupHtml(trace, data.tool_ms || 0, !!openTools) : '';
-      var citesHtml = buildCitationsHtml(cites);
       var rawAns = data.answer || data.content || '';
       var fbTag = data.fallback_used ? '<span class="sgc-fallback-tag">auto-fallback from ' + esc(data.requested_model || 'firm/auto') + '</span>' : '';
       var bodyHtml = '';
       if (data.error && !rawAns) {
         bodyHtml = '<div class="ds-err-box">' + esc(data.error) + '</div>';
       } else {
-        bodyHtml = '<div class="sgc-md">' + renderMd(rawAns || 'No response.') + '</div>';
+        bodyHtml = '<div class="sgc-md">' + renderMd(rawAns || 'No response.', reposList, addRef) + '</div>';
       }
+      baseCites.forEach(addRef);
+      var citesHtml = buildCitationsHtml(mergedCites);
       var copyBtn = rawAns ? '<button type="button" class="ds-copy-btn" data-copy-ans="' + esc(rawAns) + '">Copy answer</button>' : '';
       var meta = (
         '<div class="sgc-meta">' +

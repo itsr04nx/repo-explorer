@@ -231,7 +231,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="stylesheet" href="/static/commit_diff.css">
   <link rel="stylesheet" href="/static/code_intel.css?v=20261225_theme2">
   <link rel="stylesheet" href="/static/editor.css?v=20261225_ed2">
-  <link rel="stylesheet" href="/static/sg_chat.css?v=20261225_ds4">
+  <link rel="stylesheet" href="/static/sg_chat.css?v=20261225_ds5">
   <script src="/static/app.js"></script>
   <script src="/static/spa.js?v=20261223_1" defer></script>
   <script src="/static/repo_switcher.js?v=20261223_1" defer></script>
@@ -280,7 +280,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
 {body_html}
 </div>
 <script src="/static/editor.js?v=20261225_ed" defer></script>
-<script src="/static/sg_chat.js?v=20261225_ds4" defer></script>
+<script src="/static/sg_chat.js?v=20261225_ds5" defer></script>
 </body>
 </html>"""
     return html_doc.encode("utf-8")
