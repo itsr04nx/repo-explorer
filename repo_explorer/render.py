@@ -214,7 +214,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
     avatar = render_avatar(user.get("name") or user.get("user") or "rohan", user.get("email", ""), size=26)
     disp = html.escape(user.get("name") or user.get("user") or "User")
     html_doc = f"""<!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -222,9 +222,9 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <link rel="icon" type="image/png" sizes="32x32" href="https://ui.rohan.run.place/brand/assets/repo/favicon-32.png">
   <link rel="icon" type="image/x-icon" href="https://ui.rohan.run.place/brand/assets/repo/favicon.ico">
   <link rel="apple-touch-icon" sizes="180x180" href="https://ui.rohan.run.place/brand/assets/repo/apple-touch-icon.png">
+  <script>/* Pre-paint theme (anti-flash), matching run-ui.js getTheme(): rui_theme cookie > localStorage rui-theme > prefers-color-scheme. Runs before CSS paint. */(function(){{try{{var m=document.cookie.match(/(?:^|;\\s*)rui_theme=(dark|light)(?:;|$)/),v=m?m[1]:localStorage.getItem("rui-theme"),t=(v==="dark"||v==="light")?v:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);document.documentElement.style.colorScheme=t;}}catch(e){{}}}})();</script>
   <link rel="stylesheet" href="https://ui.rohan.run.place/run-ui.css?v=20261221_global">
-  <script>(function(){{try{{var c=document.cookie,s=c.indexOf("rui_theme=dark")!==-1?"dark":c.indexOf("rui_theme=light")!==-1?"light":localStorage.getItem("rui-theme"),t=(s==="dark"||s==="light")?s:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);}}catch(e){{}}}})();</script>
-  <link rel="stylesheet" href="/static/style.css?v=20261225_commitwide">
+  <link rel="stylesheet" href="/static/style.css?v=20261229_header">
   <link rel="stylesheet" href="/static/pygments.css">
   <link rel="stylesheet" href="/static/repo_switcher.css?v=20261223_1">
   <link rel="stylesheet" href="/static/actions.css">
@@ -237,7 +237,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
   <script src="/static/repo_switcher.js?v=20261223_1" defer></script>
 </head>
 <body>
-<header class="gh-header">
+<header class="gh-header rui-navbar-brand">
   <div class="gh-header-top">
     <a class="gh-logo-link" href="/">
       <img src="https://ui.rohan.run.place/brand/assets/repo/icon-128.png" alt="Repo Explorer" style="border-radius:6px;">

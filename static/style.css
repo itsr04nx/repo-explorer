@@ -208,6 +208,40 @@ code, pre, .mono {
   font-weight: 600;
 }
 
+/* Run UI brand header, matching .rui-navbar-brand (jobs/db/incidents):
+   light = --rui-primary blue with white foreground; dark keeps the
+   Matte Black surface via --gh-header-bg (var(--rui-surface)). */
+html[data-theme="light"] .gh-header {
+  background: var(--rui-primary, #2563eb);
+  border-bottom-color: rgba(255, 255, 255, 0.15);
+  box-shadow: var(--rui-shadow-brand, none);
+  color: #ffffff;
+}
+html[data-theme="light"] .gh-header .gh-logo-link { color: #ffffff; }
+html[data-theme="light"] .gh-header .gh-org-pill { color: rgba(255,255,255,.85); border-color: rgba(255,255,255,.35); }
+html[data-theme="light"] .gh-header .gh-tab { color: rgba(255,255,255,.88); }
+html[data-theme="light"] .gh-header .gh-tab:hover { background: rgba(255,255,255,.16); color: #ffffff; }
+html[data-theme="light"] .gh-header .gh-tab.active { color: #ffffff; border-bottom-color: #ffffff; }
+html[data-theme="light"] .gh-header .gh-counter { background: rgba(255,255,255,.2); color: #ffffff; }
+html[data-theme="light"] .gh-header .gh-btn,
+html[data-theme="light"] .gh-header .gh-rs-header-btn {
+  background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.28); color: #ffffff;
+}
+html[data-theme="light"] .gh-header .gh-btn:hover,
+html[data-theme="light"] .gh-header .gh-rs-header-btn:hover {
+  background: rgba(255,255,255,.24); border-color: rgba(255,255,255,.45); color: #ffffff;
+}
+html[data-theme="light"] .gh-header .gh-rs-kbd {
+  background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.28); color: rgba(255,255,255,.85);
+}
+html[data-theme="light"] .gh-header .gh-search-input {
+  background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.28); color: #ffffff;
+}
+html[data-theme="light"] .gh-header .gh-search-input::placeholder { color: rgba(255,255,255,.7); }
+html[data-theme="light"] .gh-header .gh-search-icon { color: rgba(255,255,255,.8); }
+html[data-theme="light"] .gh-header .gh-search-kbd { color: rgba(255,255,255,.8); border-color: rgba(255,255,255,.35); }
+html[data-theme="light"] .gh-header .gh-avatar { border-color: rgba(255,255,255,.6); }
+
 /* Buttons & Badges */
 .gh-btn {
   display: inline-flex;
