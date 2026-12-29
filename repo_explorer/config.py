@@ -67,6 +67,18 @@ EXT_LANG: Dict[str, str] = {
 
 REPOS_REGISTRY: List[Dict[str, Any]] = [
     {
+        "id": "offer-site",
+        "name": "offer-site (The $0 Firm)",
+        "category": "Core Webapps",
+        "node": "a1 + GitHub",
+        "path": "/home/ubuntu/Workspace/offer-site",
+        "live_url": "https://offer.rohan.run.place/",
+        "live_label": "Offer Site",
+        "runtime": "Static HTML via authelia-nginx (public vhost)",
+        "github_uplink": "itsr04nx/offer-site",
+        "description": "Public landing page for the zero-licence internal platform offer: SSO, isolated workspaces, ML-routed AI gateway and agent workforce on free-tier infrastructure.",
+    },
+    {
         "id": "a1-brain",
         "name": "a1-brain (Firm Memory & Docs)",
         "category": "Docs & Memory",
