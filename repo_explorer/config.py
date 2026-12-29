@@ -72,6 +72,7 @@ REPOS_REGISTRY: List[Dict[str, Any]] = [
         "category": "Core Webapps",
         "node": "a1 + GitHub",
         "path": "/home/ubuntu/Workspace/offer-site",
+        "icon": "https://ui.rohan.run.place/brand/assets/repo/icon-128.png",
         "live_url": "https://offer.rohan.run.place/",
         "live_label": "Offer Site",
         "runtime": "Static HTML via authelia-nginx (public vhost)",
