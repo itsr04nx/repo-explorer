@@ -14,6 +14,7 @@ HOST = os.getenv("REPO_EXPLORER_BIND", "0.0.0.0")
 PORT = int(os.getenv("REPO_EXPLORER_PORT", "17178"))
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
+DIST_DIR = BASE_DIR / "dist"
 ICONS_DIRS = [
     STATIC_DIR,
     Path("/home/ubuntu/Workspace/authelia/nginx/portal/icons"),

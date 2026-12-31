@@ -14,7 +14,7 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name, get_lexer_for_filename, guess_lexer
 from pygments.util import ClassNotFound
 
-from .config import REPOS_REGISTRY
+from .config import DIST_DIR, REPOS_REGISTRY
 from .services import gh_api_cached, render_avatar
 
 def highlight_lines(code: str, filename: str) -> List[str]:
@@ -281,6 +281,7 @@ def page_shell(title: str, active_tab: str, user: Dict[str, str], body_html: str
 </div>
 <script src="/static/editor.js?v=20261225_ed" defer></script>
 <script src="/static/sg_chat.js?v=20261225_ds6" defer></script>
+{'<script src="/static/enhance.js" defer></script>' if (DIST_DIR / "enhance.js").is_file() else ''}
 </body>
 </html>"""
     return html_doc.encode("utf-8")

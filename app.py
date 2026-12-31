@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
 from repo_explorer.config import (
+    DIST_DIR,
     HOST,
     ICONS_DIRS,
     PORT,
@@ -160,10 +161,10 @@ class RepoHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/static/"):
             fn = os.path.basename(path)
-            fp = STATIC_DIR / fn
-            if fp.is_file():
-                ct = mimetypes.guess_type(fn)[0] or "application/octet-stream"
-                return self._send(200, fp.read_bytes(), ct, cache="public, max-age=300")
+            for fp in (DIST_DIR / fn, STATIC_DIR / fn):
+                if fp.is_file():
+                    ct = mimetypes.guess_type(fn)[0] or "application/octet-stream"
+                    return self._send(200, fp.read_bytes(), ct, cache="public, max-age=300")
             return self._send(404, b"Not found", "text/plain")
 
         if path in ("/favicon.svg", "/favicon.ico"):
