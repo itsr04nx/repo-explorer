@@ -17,10 +17,12 @@ refactor does not claim otherwise.
 What Vite builds:
 
 - `src/enhance.tsx` — a small React entry using `getTheme()` imported
-  from `@firm/run-ui` (currently aliased to the local shim in
-  `src/run-ui.ts`: the pinned run-ui tarball ships neither `src/` nor
-  `dist/`, see that file), emitted as `dist/enhance.js` and loaded deferred after
-  the existing scripts. It renders null into a hidden host and only
+  from the real `@firm/run-ui` package
+  (`git+https://github.com/itsr04nx/run-ui.git#926b472`, which ships
+  `src/` in its package files; Vite/tsconfig alias the package name to
+  `node_modules/@firm/run-ui/src/index.ts` because run-ui `dist/` is
+  not tracked in git), emitted as `dist/enhance.js` and loaded
+  deferred after the existing scripts. It renders null into a hidden host and only
   re-applies the theme the pre-paint script and `static/app.js`
   already applied (same cookie/localStorage/media precedence), so
   nothing visible changes. It is the mount point for extracting views

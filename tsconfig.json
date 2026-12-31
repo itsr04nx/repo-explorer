@@ -15,7 +15,9 @@
     "forceConsistentCasingInFileNames": true,
     "baseUrl": ".",
     "paths": {
-      "@firm/run-ui": ["./src/run-ui.ts"]
+      "@firm/run-ui": [
+        "./node_modules/@firm/run-ui/src/index.ts"
+      ]
     },
     "types": [
       "vite/client"

@@ -63,9 +63,12 @@ const enhance = readFileSync('src/enhance.tsx', 'utf8');
 assert.ok(enhance.includes("import { getTheme } from '@firm/run-ui';"), 'getTheme import missing');
 assert.ok(enhance.includes('return null;'), 'enhance must render null');
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-assert.equal(pkg.dependencies['@firm/run-ui'], 'github:itsr04nx/run-ui#7e2c7bf');
+assert.equal(pkg.dependencies['@firm/run-ui'], 'git+https://github.com/itsr04nx/run-ui.git#926b472');
+assert.ok(!existsSync('src/run-ui.ts'), 'local run-ui shim must stay deleted');
+assert.ok(readFileSync('tsconfig.json', 'utf8').includes('./node_modules/@firm/run-ui/src/index.ts'), 'tsconfig alias must point at real run-ui src');
 const vite = readFileSync('vite.config.ts', 'utf8');
 assert.ok(vite.includes("publicDir: 'static'"), 'publicDir must copy legacy static verbatim');
+assert.ok(vite.includes('./node_modules/@firm/run-ui/src/index.ts'), 'vite alias must point at real run-ui src');
 assert.ok(vite.includes("fileName: () => 'enhance.js'"), 'enhance output name must be exact');
 
 if (!source) {

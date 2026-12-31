@@ -16,9 +16,11 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      // @firm/run-ui tarball at the pinned commit ships neither src/ nor
-      // dist/ (see src/run-ui.ts); alias to the local getTheme shim.
-      '@firm/run-ui': fileURLToPath(new URL('./src/run-ui.ts', import.meta.url)),
+      // @firm/run-ui ships src/ since 926b472 (dist/ is not tracked in
+      // git), so alias the package name to its TypeScript source entry.
+      '@firm/run-ui': fileURLToPath(
+        new URL('./node_modules/@firm/run-ui/src/index.ts', import.meta.url),
+      ),
     },
   },
   build: {
